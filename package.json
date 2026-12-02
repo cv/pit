@@ -50,7 +50,7 @@
     "typescript": "^6.0.3"
   },
   "devDependencies": {
-    "@earendil-works/chord": "1.6.1",
+    "@earendil-works/chord": "1.7.0",
     "@earendil-works/pi-ai": "1.6.1",
     "@earendil-works/pi-coding-agent": "1.6.1",
     "@earendil-works/pi-durable": "1.6.1",
