@@ -54,7 +54,7 @@
     "@earendil-works/pi-ai": "1.6.1",
     "@earendil-works/pi-coding-agent": "1.6.1",
     "@earendil-works/pi-durable": "1.6.1",
-    "@earendil-works/pi-tui": "1.6.1",
+    "@earendil-works/pi-tui": "1.7.0",
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "^5.1.2",
     "oxlint": "1.94.0",
@@ -85,7 +85,7 @@
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "1.6.1",
     "@earendil-works/pi-durable": "^1.6.1",
-    "@earendil-works/pi-tui": "1.6.1",
+    "@earendil-works/pi-tui": "1.7.0",
     "typebox": "*"
   },
   "peerDependenciesMeta": {
