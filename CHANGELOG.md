@@ -4,6 +4,18 @@ Notable changes to Pit are documented here. GitHub release notes remain the auth
 
 ## [Unreleased]
 
+## [0.39.5] - 2026-12-06
+
+### Changed
+
+- **Breaking:** Pit supports Pi 1.8.0, the version `package-lock.json` now pins, including `@earendil-works/pi-codemode` 1.8.0, which Pit installs as its own copy, and pi-durable 1.8.0. Update Pi to 1.8.0 with this release.
+- With `@earendil-works/pi-codemode` 1.8.0, programs that declare `const` or `let` named `tools` or `console` shadow the global instead of failing with `SyntaxError: invalid redefinition of parameter name`.
+- Updated pi-durable image documentation to highlight Pi 1.8.0's `createNodePiImages()` from `@earendil-works/pi-durable/images/pi-images/node`, and removed the withdrawn picomatch advisory (`GHSA-fc5q-39xc-vjpf`) from the runtime dependency audit ignore list.
+
+### Fixed
+
+- Clarified the `typescript` tool description so models pass a call's transcript label either in the `label` argument or on the `// @pit:` header line, not both, avoiding duplicate-label errors on JSON-schema providers (#426).
+
 ## [0.39.4] - 2026-11-26
 
 ### Changed
