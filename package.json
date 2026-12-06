@@ -52,7 +52,7 @@
   "devDependencies": {
     "@earendil-works/chord": "1.6.1",
     "@earendil-works/pi-ai": "1.6.1",
-    "@earendil-works/pi-coding-agent": "1.6.1",
+    "@earendil-works/pi-coding-agent": "1.8.0",
     "@earendil-works/pi-durable": "1.6.1",
     "@earendil-works/pi-tui": "1.6.1",
     "@types/node": "^26.6.11",
@@ -83,7 +83,7 @@
   },
   "packageManager": "npm@12.2.3",
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "1.6.1",
+    "@earendil-works/pi-coding-agent": "1.8.0",
     "@earendil-works/pi-durable": "^1.6.1",
     "@earendil-works/pi-tui": "1.6.1",
     "typebox": "*"
