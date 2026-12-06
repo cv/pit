@@ -17,7 +17,7 @@ these namespaces.
 | `release`   | Published releases                                 | `verifyPublished`                                                                                                                     | pit-delivery    |
 | `tests`     | Run and audit tests                                | `runTargeted`, `inspectCoverageGaps`, `probeMutation`                                                                                 | pit-test-audit  |
 | `ux`        | Isolated terminal acceptance                       | `manageSession`, `runCase`, `runFixtures`, `inspectRowStyle`                                                                          | pit-terminal-ux |
-| `sessions`  | Audit Pi session transcripts                       | `analyze`, `analyzeRecent`, `readEvents`                                                                                              | none            |
+| `sessions`  | Audit Pi session transcripts                       | `analyze`, `analyzeRecent`, `readEvents`, `findPromptRuns`                                                                            | none            |
 | (top level) | Shared query primitive                             | `jq`                                                                                                                                  | none            |
 
 A directory is a namespace: `ci/inspectFailure.ts` declares `inspectFailure`, and

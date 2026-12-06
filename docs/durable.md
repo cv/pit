@@ -42,18 +42,23 @@ The durable entry imports neither Pi's coding agent, Pi's TUI, nor TypeBox, and 
 | `hideTools`    | `true`                                                                         | Tools to stop offering to the model; they stay enabled for other tools. `true` hides pi-durable's coding tools (`read`, `write`, `edit`, `bash`, `powershell`), an array names the tools instead, and `false` hides none. See [Tools the model sees](#tools-the-model-sees).                                                                                                         |
 | `collapse`     | `{ keepRuns: 1, minTokens: 32000 }`                                            | After each run, collapses the tool calls of finished runs older than the newest `keepRuns` to one line each, once the conversation's messages pass `minTokens`. `false` turns it off. See [Collapsing finished runs](#collapsing-finished-runs).                                                                                                                                     |
 
-## What works
+## Pi vs. pi-durable at a glance
 
-- `workspace.*`, `shell.*`, `git.*`, `npm.*`, `gh.*`, `http.*`, and the other command globals, in the conversation's working directory.
-- Saved functions in every scope. Session functions are conversation entries; user and project functions load from disk as on Pi. `functions.*` manages them.
-- `tools.*` and `toolIndex.*` call the agent's other tools through `executeTool()`, so the Harness validates arguments, runs tool hooks, and validates declared structured output. As on Pi, Pit leaves out itself, other orchestrators (`codemode`, `tool_search`), and the file and shell tools its own globals supersede (`read`, `write`, `edit`, `bash`, `powershell`, `grep`, `find`, `ls`), so programs have one way to read a file or run a command: `workspace.*` and `shell.*`. A `pit_tools` prompt section lists the bound tools.
-- `context.get()` reports `mode: "durable"`, no session file, and an extra `hasUI` field, so a program can check for dialogs before asking. The shared type declaration does not include `hasUI` yet; read it with a cast.
-- `models.current` and `models.list` read the host's model catalog; every model counts as in scope.
-- `session.info`, `outline`, `inspectEntry`, `elide`, `summarize`, `setNote`, and `notes`, as described in [Context editing and notes](#context-editing-and-notes).
-- `runtime.status` and `runtime.completedCalls`. Recovered calls stay in memory for the host process, as on Pi for one session.
-- `ui.*` and the confirmations `functions.*` asks for, through the host's `ui` option, as [Questions](#questions) describes.
+| Area                        | On pi-durable hosts                                                                                                                                                                                                                                             |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Core globals**            | `workspace.*`, `shell.*`, `git.*`, `npm.*`, `gh.*`, `http.*`, and `runtime.*` run in the host process in the conversation's working directory. `runtime.completedCalls` stays in memory per host process.                                                       |
+| **Saved functions**         | All scopes work (`functions.*`). Session functions persist as conversation entries; user and project functions load from disk.                                                                                                                                  |
+| **Other tools (`tools.*`)** | Runs through `executeTool()` with Harness validation and hooks. Omits `typescript`, orchestrators (`codemode`, `tool_search`), and Pi/pi-durable coding built-ins (`read`, `write`, `edit`, `bash`, `powershell`, `grep`, `find`, `ls`). Listed in `pit_tools`. |
+| **`context.get()`**         | Reports `mode: "durable"`, no session file, and an extra `hasUI` boolean (read with a cast until the shared type includes it).                                                                                                                                  |
+| **`models.*`**              | `current` and `list` read the host catalog (every model is in scope). `models.set`, `listOfType`, `classify`, and `generateImages` throw `PitDurableUnavailableError`.                                                                                          |
+| **`session.*`**             | `info`, `outline`, `inspectEntry`, `elide`, `summarize`, `setNote`, and `notes` work (see [Context editing and notes](#context-editing-and-notes)). `getName`, `setName`, and `compact` throw `PitDurableUnavailableError`.                                     |
+| **`ui.*` & confirmations**  | Routed through the `ui` option (see [Questions](#questions)). Without `ui`, dialogs throw `UI is not available in this mode`.                                                                                                                                   |
+| **Images**                  | `workspace.viewImage` and nested-tool images follow Pi's limits (10 MiB source, 5 MiB encoded, 8 images / 16 MiB per call). See [Images](#images).                                                                                                              |
+| **Pi-only features**        | `commands.*` throws `PitDurableUnavailableError`. TUI renderers, `/functions`, `/pit-reflect`, Pit's skills, and catalog cache holding are absent (pi-durable sends changed sections as transcript deltas).                                                     |
 
-- `workspace.viewImage` attaches images to the result the model receives, with the limits it has on Pi: 10 MiB per source file, 5 MiB encoded per image, and 8 images and 16 MiB encoded per call. Images that `tools.*` calls return attach the same way, also from tools that declare an output schema. With a text-only model the result says the image was left out. See [Images](#images).
+Results are plain text for the model plus the same JSON `details` Pi's renderers read (value, progress, traces, timings, and saved-function changes). Command output streams through `output()` while a call runs, and failed calls return an error result whose text is the root error.
+
+The `typescript` tool also attaches a `present` field (ignored by pi-durable) for hosts that render tool logs such as [pi-action's workflow log](https://github.com/cv/pi-action/blob/main/docs/extensions.md#show-tool-calls-in-the-workflow-log): `present.call(args)` formats the call title and body (program without the `// @pit:` header, plus `params`, `functionId`, and `saveOnly`), and `present.result(args, result)` formats the summary, injected functions, and returned value or error. Both accept stored pi-durable arguments and results even without Pit's `details`.
 
 ### Images
 
@@ -82,21 +87,6 @@ As on Pi, the model sees `typescript` and not the coding tools. By default Pit s
 - **Host effects move to Pit's process.** pi-durable's coding tools act in the host's `ExecutionEnv`; Pit's `workspace.*` and `shell.*` act in the process that runs the Harness. On a host whose environment is a container or remote machine, offer the coding tools with `allowedTools` or `hideTools: false`.
 
 Existing conversations keep their history: earlier calls to a tool that is no longer offered stay in the transcript, and the next request offers the new tool set.
-
-Results are plain text for the model plus the same JSON `details` Pi's renderers read: the value, progress, traces, timings, and saved-function changes. Command output streams through `output()` while a call runs. A failed call returns an error result whose text is the root error, as on Pi.
-
-The `typescript` tool also carries a `present` field for hosts that show tool calls in a log, such as [pi-action's workflow log](https://github.com/cv/pi-action/blob/main/docs/extensions.md#show-tool-calls-in-the-workflow-log). pi-durable ignores it. `present.call(args)` gives the call's title, the label from the `// @pit:` header or the `label` argument (else the program's first line, the `functionId`, or `typescript`), and a body: the program without the header, then `params` as JSON, `functionId`, and `saveOnly`. `present.result(args, result)` gives a summary, the functions the program injected such as `workspace.read · git.status` (`saved <name>` for `saveOnly`, `asked: <title>` for a question, the error's first line on failure), and a body: the returned value with string fields as they are and other values as indented JSON, or the error. Both accept any stored arguments and results, including results pi-durable wrote itself without Pit's details.
-
-## What doesn't
-
-These throw a `PitDurableUnavailableError` whose message names the global, such as `commands.list is unavailable on pi-durable hosts: the host has no slash commands`:
-
-- `session.getName`, `session.setName`, and `session.compact`: conversations have no name, and the host compacts them.
-- `commands.*`: pi-durable has no slash commands.
-- `models.set`: the host configures the conversation's model.
-- Model requests (`models.listOfType`, `models.classify`, `models.generateImages`).
-
-Pi-only features are absent: renderers and the `/functions` and `/pit-reflect` commands, Pit's skills, and catalog cache holding (pi-durable sends a changed section as a transcript delta).
 
 ## Questions
 
@@ -143,24 +133,26 @@ When edits apply, as on Pi:
 
 Receipts report `appliesAt` (`turn_end` or `run_end`), the estimated tokens freed, and `cacheMode: "unknown"`: pi-durable does not report the provider's cache, so the re-prefill estimate assumes the whole conversation is sent again.
 
-What the prototype established (pi-durable 1.5): replacing an assistant tool-call entry with text while omitting its result keeps the context valid; omitting only a result makes pi-durable answer the call with a placeholder ("Tool result unavailable"), and omitting only a call drops its now-orphaned result. Pit always edits a call and its results together. A replaced call can leave two or more assistant messages in a row. Anthropic's Messages API, through the NVIDIA route pi-action uses, accepts that, also when each message keeps its signed thinking block; see below.
-
 ### Collapsing finished runs
 
-A durable conversation, such as a pi-action thread, keeps every tool call and result until pi-durable's threshold compaction runs, and each follow-up sends the whole thread again, usually on a cold prompt cache. So after every run that answers, Pit collapses the tool calls of older finished runs to one line each:
+A durable conversation (such as a pi-action thread) keeps every tool call and result until compaction runs, and follow-up turns resend the whole thread on a cold prompt cache. After each completed run, Pit collapses tool calls from older runs into one-line records:
 
-```
+```text
 [Pit: collapsed typescript call · "Read npm and git global and command sources" · workspace.read, workspace.search · ok · ~18.2K tokens · originals: session.inspectEntry("212"), session.inspectEntry("213")]
 ```
 
-- **The line** names the call's label (the `// @pit:` header or `label` argument, else the program's first line), the functions it injected, its outcome (`ok`, `failed: <error's first line>`, `asked: <title>`, or `saved <name>`), its size, and the `session.inspectEntry` IDs of the call and every result. Other tools show their name and outcome. An entry with several calls lists each, separated by `;`. A line takes at most 512 bytes: labels and outcomes are cut to 160 characters each, then the injected functions go, then the description is cut at its end. The size and IDs are never cut; IDs switch to the shorter `session.inspectEntry(id) for "212", "213"` when the usual form does not fit.
-- **What collapses:** assistant tool calls and their results, the pairing `elide` uses. The assistant entry keeps its text and thinking, signatures included; its calls become the line and its results are omitted, so no call is left unanswered. User and host messages, answers, compaction summaries, notes, entries already rewritten or staged for a rewrite, and entries no larger than their line stay as they are. A model's own `elide` or `summarize` wins: the collapse skips its targets.
-- **When:** in the same `afterRun` write that applies the edits the run staged, so one `pit.context-edit` entry carries both; collapses are recorded as `operation: "collapse"`, and `session.outline()` shows collapsed entries as `elided` with the line as their preview. A failed or aborted run collapses nothing. A run that ended on a `terminate` round, such as a posted question, counts as finished.
-- **Which runs:** a run starts at the user or host messages after the previous run's entries. The newest `keepRuns` runs (default 1, the run that just answered) stay whole, since a follow-up usually refers to the run before it. The collapse reads only the active context, so it never crosses the newest compaction head, and a fork keeps the view it had at its fork point.
-- **`minTokens`** (default 32,000) counts the conversation's messages, not the system prompt, tools, and sections. Below it the transcript costs less than Pit's fixed prompt on pi-action (about 41K tokens), so collapsing saves little and short threads stay verbatim.
-- **The model is told.** With collapse on, the `pit_guidelines` section adds: "Calls from finished runs collapse to their labels: give each call a specific label, and say in your answer what a later run will need." Collapsed lines are only as good as their labels, and the run's answer is what a later run reads first.
+| `collapse` option | Default  | Behavior                                                                                                                  |
+| ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `keepRuns`        | `1`      | Keeps the newest `keepRuns` finished runs whole (a run starts at the user/host messages after the previous run).          |
+| `minTokens`       | `32_000` | Leaves conversations whose messages are below this threshold verbatim (does not count system prompt, tools, or sections). |
+| `false`           | —        | Disables automatic collapsing completely.                                                                                 |
 
-Pit checked the collapsed shape against Opus 5.5 through Anthropic's Messages API on NVIDIA's endpoint: a user message, two collapsed tool-calling turns each keeping its own signed thinking block, the answer, and a follow-up were accepted, and with the guideline in the prompt the model read the lines as its own earlier calls. Without the guideline it once took a collapsed line for text it had written instead of a call. Sending the same signed thinking block twice was refused as duplicating model output; collapsing never copies a block, since each entry keeps its own.
+Key rules:
+
+- **What collapses:** Assistant tool calls and their matching results (keeping text and signed thinking intact). User/host messages, final answers, compaction summaries, notes, already-edited or model-targeted entries, and entries no larger than their collapsed line stay untouched.
+- **Line format & bounds:** Each collapsed line is capped at 512 bytes (preserving token size and `session.inspectEntry` IDs) and names the call's label, injected functions, outcome (`ok`, `failed: …`, `asked: …`, or `saved <name>`), size, and original entry IDs.
+- **When it runs:** Applied in the same `afterRun` write as staged `run_end` edits (`operation: "collapse"`), never crossing the newest compaction head. Failed or aborted runs collapse nothing; runs ending on a posted question count as finished.
+- **Prompt guidance:** With collapse enabled, `pit_guidelines` instructs the model to write specific call labels and self-contained answers for later runs.
 
 ## Security notes
 

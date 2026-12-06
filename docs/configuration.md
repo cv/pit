@@ -32,8 +32,6 @@ Pit reads a trusted project's `.pi/pit.json`; an untrusted project's file is ign
 
 Every key is optional. Run `/reload` after changing configuration. An invalid file is reported as a warning at session start, and Pit uses the defaults instead.
 
-Run `/reload` after changing configuration.
-
 ### Allow other tools
 
 Pit declares only `typescript` to the model by default. Other active tools, including Pi's built-in tools, extension tools, and the `codemode` and `tool_search` tools, stay active but are hidden from the model. Extensions that check for their tools in the active set keep working, and hidden tools remain callable by other tools.
