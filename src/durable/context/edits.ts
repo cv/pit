@@ -88,7 +88,7 @@ function callNote(item: ContextItem, results: ContextItem[], reason?: string): s
 }
 
 /** The most UTF-8 bytes a collapsed call's line takes, unless its entry IDs alone take more. */
-export const MAX_COLLAPSED_LINE_BYTES = 512;
+const MAX_COLLAPSED_LINE_BYTES = 512;
 const MAX_TITLE_CHARS = 160;
 const MAX_OUTCOME_CHARS = 160;
 

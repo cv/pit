@@ -88,6 +88,15 @@ export function structureTypeScriptFailure(
   return { functionPath: boundedPath, rootError, kind };
 }
 
+export function recoverableSummary(
+  toolCallId: string,
+  completedCalls: { size: number; omitted: number },
+): RecoverableCalls | undefined {
+  return completedCalls.size > 0
+    ? { toolCallId, calls: completedCalls.size, omitted: completedCalls.omitted }
+    : undefined;
+}
+
 export function captureTypeScriptFailure(
   error: unknown,
   activity: readonly FunctionActivity[],

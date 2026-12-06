@@ -109,6 +109,23 @@ function utf8Suffix(text: string, maxBytes: number): string {
  * byte budget, it is cut at a character boundary rather than returning empty text, unless
  * `partialLine` is false.
  */
+function slicePartialEdgeLine(input: {
+  edge: string;
+  maxBytes: number;
+  available: number;
+  keep: SliceKeep;
+  trailing: string;
+}): TextSlice {
+  const { edge, maxBytes, available, keep, trailing } = input;
+  const partial = keep === "head" ? utf8Prefix(edge, maxBytes) : utf8Suffix(edge, available);
+  return {
+    text: partial ? partial + trailing : "",
+    truncated: true,
+    lines: partial ? 1 : 0,
+    partial: true,
+  };
+}
+
 export function sliceText(
   text: string,
   budget: TextBudget,
@@ -133,14 +150,7 @@ export function sliceText(
   }
   if (kept.length === 0 && lines.length > 0 && maxLines >= 1 && partialLine) {
     const edge = keep === "head" ? (lines[0] as string) : (lines.at(-1) as string);
-    const partial =
-      keep === "head" ? utf8Prefix(edge, budget.maxBytes) : utf8Suffix(edge, available);
-    return {
-      text: partial ? partial + trailing : "",
-      truncated: true,
-      lines: partial ? 1 : 0,
-      partial: true,
-    };
+    return slicePartialEdgeLine({ edge, maxBytes: budget.maxBytes, available, keep, trailing });
   }
   if (keep === "tail") kept.reverse();
   return {

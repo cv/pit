@@ -204,6 +204,71 @@ function createPersistentFunctionHandlers({
   };
 }
 
+async function promoteFunction(
+  services: {
+    ctx: PitHostContext;
+    functionState: FunctionState;
+    activity: FunctionActivity[];
+    service: SavedFunctionService;
+    requireProjectAccess: () => void;
+    confirmProjectWrites: boolean;
+    confirmProjectWrite: ProjectWriteConfirmation;
+    projectPromotionNote: string | undefined;
+  },
+  args: unknown[],
+  signal: AbortSignal,
+) {
+  const {
+    ctx,
+    functionState,
+    activity,
+    service,
+    requireProjectAccess,
+    confirmProjectWrites,
+    confirmProjectWrite,
+    projectPromotionNote,
+  } = services;
+  const name = requiredName(args);
+  const summary = string(args[1], "summary");
+  const target = promotionTarget(args[2]);
+  if (target === "project") {
+    requireProjectAccess();
+    // Ask only about a promotion that can happen.
+    if (confirmProjectWrites && !functionState.session.has(name)) {
+      throw new Error(`Saved function "${name}" was not found`);
+    }
+    await confirmProjectWrite(
+      "Project function promotion",
+      {
+        title: `Save ${name} to the project?`,
+        message: `Make ${name} a project function that loads for everyone who trusts this project?`,
+      },
+      signal,
+    );
+    await service.promoteToProject({ name, summary, context: ctx, activity });
+  } else {
+    if (!ctx.hasUI) {
+      throw new Error("User function promotion requires interactive confirmation");
+    }
+    const confirmed = await ctx.ui.confirm(
+      `Save ${name} to user scope?`,
+      `Make ${name} available in every Pit project that uses ${userFunctionDirectory(functionState.userDirectory)}?`,
+      { signal },
+    );
+    // An answer that arrives after the call ended must not change anything.
+    if (!confirmed || signal.aborted) {
+      throw terminationError("cancelled", "User function promotion was cancelled");
+    }
+    await service.promoteToUser({ name, summary, context: ctx, activity });
+  }
+  return {
+    name,
+    promoted: true as const,
+    scope: target,
+    ...(target === "project" && projectPromotionNote ? { note: projectPromotionNote } : {}),
+  };
+}
+
 export function createFunctionHostMethods({
   pi,
   ctx,
@@ -255,47 +320,21 @@ export function createFunctionHostMethods({
         functionScope(args[1]) ?? new FunctionInspector(functionState, ctx.cwd).inspect(name).scope;
       return service.planRemoval(name, scope);
     },
-    promote: async (args, signal) => {
-      const name = requiredName(args);
-      const summary = string(args[1], "summary");
-      const target = promotionTarget(args[2]);
-      if (target === "project") {
-        requireProjectAccess();
-        // Ask only about a promotion that can happen.
-        if (confirmProjectWrites && !functionState.session.has(name)) {
-          throw new Error(`Saved function "${name}" was not found`);
-        }
-        await confirmProjectWrite(
-          "Project function promotion",
-          {
-            title: `Save ${name} to the project?`,
-            message: `Make ${name} a project function that loads for everyone who trusts this project?`,
-          },
-          signal,
-        );
-        await service.promoteToProject({ name, summary, context: ctx, activity });
-      } else {
-        if (!ctx.hasUI) {
-          throw new Error("User function promotion requires interactive confirmation");
-        }
-        const confirmed = await ctx.ui.confirm(
-          `Save ${name} to user scope?`,
-          `Make ${name} available in every Pit project that uses ${userFunctionDirectory(functionState.userDirectory)}?`,
-          { signal },
-        );
-        // An answer that arrives after the call ended must not change anything.
-        if (!confirmed || signal.aborted) {
-          throw terminationError("cancelled", "User function promotion was cancelled");
-        }
-        await service.promoteToUser({ name, summary, context: ctx, activity });
-      }
-      return {
-        name,
-        promoted: true as const,
-        scope: target,
-        ...(target === "project" && projectPromotionNote ? { note: projectPromotionNote } : {}),
-      };
-    },
+    promote: (args, signal) =>
+      promoteFunction(
+        {
+          ctx,
+          functionState,
+          activity,
+          service,
+          requireProjectAccess,
+          confirmProjectWrites,
+          confirmProjectWrite,
+          projectPromotionNote,
+        },
+        args,
+        signal,
+      ),
     removeSession: (args) => {
       const name = requiredName(args);
       const cascade = removalCascade(args[1]);

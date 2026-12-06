@@ -32,7 +32,7 @@ export function textTokens(text: string): number {
  * breakpoints for Anthropic Messages, Bedrock Converse, and OpenAI-compatible APIs with
  * Anthropic-style `cache_control`; OpenAI's other APIs reuse the longest unchanged prefix.
  */
-export function cacheModeOf(
+function cacheModeOf(
   model: { api: string; provider: string; id: string; compat?: unknown } | undefined,
 ): CacheMode {
   switch (model?.api) {

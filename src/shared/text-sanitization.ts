@@ -93,38 +93,48 @@ function preservedSgr(parameters: string): string {
   return `${ESCAPE}[${parameters}m`;
 }
 
+function consumeEscapeSequence(
+  value: string,
+  index: number,
+  preserveSgr: boolean,
+): { nextIndex: number; output: string } {
+  const introducer = value[index + 1];
+  if (introducer === "[") {
+    const end = csiEnd(value, index + 2);
+    let output = "";
+    if (
+      preserveSgr &&
+      end < value.length &&
+      value[end] === "m" &&
+      isSgrParameters(value.slice(index + 2, end))
+    ) {
+      const parameters = withoutBackgroundSgr(value.slice(index + 2, end));
+      if (parameters !== undefined) {
+        output = preservedSgr(parameters);
+      }
+    }
+    return { nextIndex: end + 1, output };
+  }
+  if (introducer && STRING_CONTROL_INTRODUCERS.has(introducer)) {
+    return { nextIndex: controlStringEnd(value, index + 2), output: "" };
+  }
+  return { nextIndex: index + (introducer ? 2 : 1), output: "" };
+}
+
 export function sanitizeTerminalText(
   value: string,
   options: TerminalSanitizationOptions = {},
 ): string {
+  const preserveSgr = options.preserveSgr === true;
   let sanitized = "";
   let index = 0;
   while (index < value.length) {
     const character = value[index] as string;
     const code = value.charCodeAt(index);
     if (character === ESCAPE) {
-      const introducer = value[index + 1];
-      if (introducer === "[") {
-        const end = csiEnd(value, index + 2);
-        if (
-          options.preserveSgr &&
-          end < value.length &&
-          value[end] === "m" &&
-          isSgrParameters(value.slice(index + 2, end))
-        ) {
-          const parameters = withoutBackgroundSgr(value.slice(index + 2, end));
-          if (parameters !== undefined) {
-            sanitized += preservedSgr(parameters);
-          }
-        }
-        index = end + 1;
-        continue;
-      }
-      if (introducer && STRING_CONTROL_INTRODUCERS.has(introducer)) {
-        index = controlStringEnd(value, index + 2);
-        continue;
-      }
-      index += introducer ? 2 : 1;
+      const consumed = consumeEscapeSequence(value, index, preserveSgr);
+      sanitized += consumed.output;
+      index = consumed.nextIndex;
       continue;
     }
     if (code === 0x9b) {

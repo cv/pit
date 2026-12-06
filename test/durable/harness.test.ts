@@ -674,6 +674,18 @@ describe("images on pi-durable hosts", () => {
     });
   });
 
+  it("rejects an image whose processor output exceeds the 5 MiB encoded limit", async () => {
+    await writeFile(join(cwd, "shot.png"), png());
+    const prepare = vi.fn(async () => ({
+      data: "a".repeat(5 * 1024 * 1024 + 1),
+      mimeType: "image/png",
+    }));
+    const { results, requests } = await host({ images: { prepare } }).run([view("shot.png")]);
+    expect(results[0]?.isError).toBe(true);
+    expect(results[0]?.text).toContain("Encoded image exceeds 5 MiB");
+    expect(sentImages(requests)).toEqual([]);
+  });
+
   it("attaches images that a tool with an output schema returns to programs", async () => {
     const snap: ToolRegistration = {
       name: "snap",
