@@ -9,19 +9,23 @@ updates:
     # so typebox moves only with a Pi upgrade.
     ignore:
       - dependency-name: typebox
-      # oxfmt 0.80.0 and oxlint 1.95.0 ship linux-x64 bindings that crash with SIGILL on
-      # CPUs without BMI2 (oxc-project/oxc#30164, cv/pit#420). Before accepting a newer
+      # oxfmt 0.80.0-0.81.0 and oxlint 1.95.0-1.96.0 ship linux-x64 bindings that crash with SIGILL
+      # on CPUs without BMI2 (oxc-project/oxc#30164, cv/pit#420). Before accepting a newer
       # release, check its linux-x64 .node binding for rorx/shlx/shrx/andn/bzhi with objdump.
       - dependency-name: oxfmt
-        versions: ["0.80.0"]
+        versions: ["0.80.0", "0.81.0"]
       - dependency-name: oxlint
-        versions: ["1.95.0"]
+        versions: ["1.95.0", "1.96.0"]
     groups:
+      pi:
+        patterns:
+          - "@earendil-works/*"
+        update-types: [minor, patch]
       compatible-development-dependencies:
         dependency-type: development
         update-types: [minor, patch]
         exclude-patterns:
-          - "@earendil-works/pi-*"
+          - "@earendil-works/*"
           - oxfmt
   - package-ecosystem: github-actions
     directory: /

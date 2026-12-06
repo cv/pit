@@ -48,8 +48,8 @@ export interface PitDurableOptions {
   hideTools?: boolean | readonly string[];
   /**
    * Prepares the images `workspace.viewImage` attaches: decodes, resizes, and converts them to fit
-   * the model's limits, for example `await createNodePhotonImages()` from
-   * `@earendil-works/pi-durable/images/node`. Default: none; PNG, JPEG, GIF, and WebP images
+   * the model's limits, for example `await createNodePiImages()` from
+   * `@earendil-works/pi-durable/images/pi-images/node`. Default: none; PNG, JPEG, GIF, and WebP images
    * within the byte limit attach as they are, and others fail, as with pi-durable's `read`.
    */
   images?: ImageProcessor;

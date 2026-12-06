@@ -5,9 +5,7 @@ import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 /** Advisory IDs to ignore, each with the reason it does not apply. */
-export const IGNORED: ReadonlyMap<string, string> = new Map([
-  ["GHSA-fc5q-39xc-vjpf", "withdrawn by GitHub: picomatch is not vulnerable (#411)"],
-]);
+export const IGNORED: ReadonlyMap<string, string> = new Map();
 
 interface Advisory {
   source?: number;
