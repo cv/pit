@@ -4,6 +4,13 @@ Notable changes to Pit are documented here. GitHub release notes remain the auth
 
 ## [Unreleased]
 
+## [0.39.6] - 2026-12-06
+
+### Changed
+
+- Reorganized and updated Pit's documentation (#439): added a dedicated [Context management](docs/context-management.md) guide, added a scopes overview table to [Saved functions](docs/saved-functions.md) and a Pi vs. pi-durable comparison table to [Pit on pi-durable hosts](docs/durable.md), completed the `git` and `npm` method lists in [Reference](docs/reference.md), grouped navigation and troubleshooting topics, and removed stale Wasmtime/native-addon notes.
+- Simplified internal hotspots across validation, durable tool execution, command preparation, and result rendering, removed dead and test-only exports, and added boundary coverage for the 5 MiB post-processor image cap on pi-durable hosts (#438).
+
 ## [0.39.5] - 2026-12-06
 
 ### Changed
