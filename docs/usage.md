@@ -163,6 +163,19 @@ Images attach separately to the final TypeScript result only after execution and
 - One invocation can attach up to 8 images and 16 MiB of encoded image data, shared with images returned by other Pi tools.
 - Failed calls do not count toward either per-invocation limit.
 
+## Manage long-session context
+
+Long tasks accumulate old file reads, build output, and applied edits. The `session.*` globals let the agent inspect active context (`session.outline`), drop or summarize finished turns (`session.elide`, `session.summarize`), and keep keyed working notes (`session.setNote`) that survive compaction:
+
+```ts
+async ({ session: { setNote, elide } }) => {
+  await setNote("plan", "Keep API changes in src/http/; tests run via npm.test().");
+  return elide(["entry-id-1", "entry-id-2"], { reason: "absorbed read output" });
+}
+```
+
+By default, `elide` and `summarize` defer until the run finishes so they do not bust a warm prompt cache mid-run. See [Context management](context-management.md) for timing, prompt-cache modes, budgets, and pressure notices.
+
 ## Read results in the TUI
 
 The Pi TUI shows a compact call description during generation and execution. A spinner identifies active work, and the row shows live durations.

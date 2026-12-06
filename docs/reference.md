@@ -17,9 +17,22 @@ This page describes the public tool and its global functions. For exact TypeScri
 
 Destructure every direct dependency in the first parameter. A function using none may omit parameters, or use `({})` when it also takes input. Return a JSON-compatible value. Host functions are asynchronous.
 
-The tool schema gives `params` an explicit JSON type for every kind of value, so clients send objects and arrays as JSON rather than as encoded strings. If a client still sends a JSON string, Pit decodes a string holding a JSON object or array when the declared input type does not accept strings; a program that declares a string input receives such a string unchanged. A string that is itself a JSON string literal, quotes and `\n` escapes included, is decoded for every input, so a string input receives the text with real line breaks; a quoted string that is not valid JSON is passed through. Clients that sample arguments against a strict JSON schema send `null` for options the model left out, so a `null` value for `params`, `label`, `functionId`, `saveOnly`, or `timeoutMs` counts as omitted.
+### Source header options (`// @pit:`)
 
-Providers that support grammar-constrained tool input, such as OpenAI's Responses API, receive the tool with a grammar like Pi's codemode tool, and the model writes the program as raw text in `code` instead of a JSON-escaped string. Other providers keep the JSON schema. In raw text, an optional first line sets the other parameters as one JSON object, `// @pit: {"label": "Check status", "timeoutMs": 60000, "params": {"files": ["a.ts"]}}`. Pit moves those values into the call and leaves an empty first line, so diagnostics keep the line numbers as written. The line works with any provider. Setting the same parameter both there and as an argument is an error.
+Providers with grammar-constrained tool input (such as OpenAI's Responses API) receive a grammar and write `code` as raw TypeScript instead of a JSON-escaped string. An optional first line sets the other tool parameters as one JSON object:
+
+```ts
+// @pit: {"label": "Check status", "timeoutMs": 60000, "params": {"files": ["a.ts"]}}
+async ({ git: { status } }) => status(["--short"])
+```
+
+Pit moves those values into the call and leaves an empty first line so diagnostics keep the line numbers as written. The header works with any provider, but setting the same parameter both in `// @pit:` and as a tool argument is an error.
+
+### JSON input normalization
+
+- `params` declares an explicit JSON type for every kind of value so clients send objects and arrays as JSON rather than encoded strings.
+- If a client still sends a JSON-encoded string, Pit decodes an object/array string when the declared input type does not accept strings; a JSON string literal (including quotes and `\n` escapes) is decoded for every input unless it is not valid JSON.
+- Clients using strict JSON schemas send `null` for omitted optional parameters; `null` for `params`, `label`, `functionId`, `saveOnly`, or `timeoutMs` is treated as omitted.
 
 ## What Pit can do
 
@@ -61,22 +74,16 @@ See [Global function reference](#global-function-reference) for method details.
 
 ### `git`
 
-- `status(args?, options?)` runs `git status`.
-- `diff(args?, options?)` runs `git diff`.
-- `log(args?, options?)` runs `git log`.
-- `add(args?, options?)` runs `git add`.
-- `commit(args?, options?)` runs `git commit`.
-- `show(args?, options?)` runs `git show`.
-- `push(args?, options?)` runs `git push`.
-- `tag(args?, options?)` runs `git tag`.
+- `status(args?, options?)`, `diff(args?, options?)`, `log(args?, options?)`, `add(args?, options?)`, `commit(args?, options?)`, `show(args?, options?)`, `push(args?, options?)`, `tag(args?, options?)`, `switchBranch(args?, options?)`, `fetch(args?, options?)`, `pull(args?, options?)`, `revParse(args?, options?)`, and `lsRemote(args?, options?)`.
 
-Arguments follow the fixed subcommand without shell interpolation. Use `shell.execFile("git", ...)` for other Git subcommands.
+Arguments follow the fixed subcommand without shell interpolation (`switchBranch` runs `git switch`, `revParse` runs `git rev-parse`, and `lsRemote` runs `git ls-remote`). Use `shell.execFile("git", ...)` for other Git subcommands.
 
 ### `npm`
 
-- `run(script, args?, options?)` runs a package script with argument-safe arguments.
+- `run(script, options?)` or `run(script, args?, options?)` runs a package script with argument-safe arguments.
 - `test({ args?, coverage?, ...options }?)` runs the `test` or `coverage` package script.
 - `install(packages?, { dev?, exact?, packageLockOnly?, ignoreScripts?, ...options }?)` installs dependencies.
+- `ci({ includeDev?, ignoreScripts?, ...options }?)` runs `npm ci` (`includeDev: false` passes `--omit=dev`, `true` passes `--include=dev`).
 - `audit({ omitDev?, ...options }?)` requests bounded JSON audit output.
 - `outdated(options?)` requests bounded JSON outdated-package output.
 - `pack({ dryRun?, ...options }?)` requests JSON package metadata and uses a dry run by default.
@@ -120,24 +127,17 @@ UI methods require a mode that provides a UI.
 
 ### `session`
 
-- `info()` returns the session ID, file, display name, entry counts, leaf ID, context usage, and `cache`, the prompt-cache state. `cache.state` is `warm` while the idle time since the last request or Pi `cache_warm` refresh is under the model's `promptCache` lifetime for the retention tier Pi requests (`long` with `PI_CACHE_RETENTION=long`, otherwise `short`), `cold` after that, after a compaction, or after a request by another model, and `unknown` when the model has no lifetime for the tier. It also reports `idleSeconds`, `ttlSeconds`, and `refreshedBy` (`request` or `warming`). During a tool call the current request has just refreshed the cache, so it usually reads `warm`.
-- `getName()` returns the session display name.
-- `setName(name)` sets the session display name.
-- `compact(instructions?)` awaits manual compaction and returns bounded cut-point and token metadata without returning the generated summary.
-- `outline(options?)` pages the model-visible entries on the active branch in context order. Each entry reports its role, tool, estimated tokens, `reprefillTokens` (what the provider re-prefills when that entry changes, under the caching mode described below), edit state, and whether the model may edit it. Options filter by `roles` and `tool`, page with `after` and `limit` (1-200, default 50), and size previews with `previewChars` (0-2,000, default 200). Prompt and tool system messages are not listed. The outline also reports the `cacheMode` its estimates assume and the same `cache` state as `info()`.
-- `inspectEntry(id, options?)` pages the original content of an active-branch entry by character `offset` and `limit` (default 20,000, at most 40,000), including entries that were elided, summarized, or compacted. Edited entries also return their current visible text. Thinking blocks and images are omitted.
-- `elide(ids, options?)` stages replacing up to 200 entries with stubs that point to `inspectEntry`. A tool result, from any tool, becomes a stub such as `[Elided by the model · ~4.2K tokens · reason: stale log · original: session.inspectEntry("c3d4e5f6")]`. An assistant entry with tool calls keeps its text and thinking; its tool calls and their results become one text note such as `[Pit: elided tool call: typescript · ~2.1K tokens with its result · originals: session.inspectEntry("a41f09c2"), session.inspectEntry("b52e1ad3")]`. Eliding a call therefore also elides its results, and the receipt lists them as targets. No tool call is left to copy, every remaining result still answers a call, and signed thinking still replays. Old programs and the file contents they wrote are often most of a long coding session's context. The optional `reason` is one line of at most 200 characters. An entry no larger than its stub, and an assistant entry without tool calls, are rejected. An assistant entry that ends with such a note written as its own text and makes no tool call ran nothing: Pit appends a `pit.imitated-call` notice saying no tool ran and asks the model for one more response to make the call, once per mistake. The note ends with `already ran; writing this text runs nothing` for the same reason.
-- `summarize({ from, to, summary })` stages replacing a closed range of completed agent turns with a summary the model writes. The range starts at an assistant entry, keeps each tool call with its result, and contains no user messages, notes, other extensions' messages, or the running turn. The range's first assistant entry keeps its tool calls and carries the summary, its results become elision stubs, and the rest of the range is omitted, so tool calls stay paired and roles still alternate. The summary must be smaller than the entries it replaces and at most 0.8 × the compaction `reserveTokens`, capped at the model's output limit: 13,107 tokens with default settings. The limit counts only the summary text, keeping it within the headroom Pi reserves for compaction. A range containing an earlier summary absorbs it, so a lossy summary can be replaced, and `inspectEntry` on the range's first entry lists every entry it covers.
-- `setNote(key, content)` stages a keyed working note, sent to the model as `<model-note key="…">` and shown in the transcript. Each change appends one entry at the end of context and leaves earlier entries unchanged, so the provider keeps its cached prefix: a replacement is marked `version="n" replaces="earlier"`, and `null` appends a `removed` entry. `session.notes()` lists only each key's newest version, and `session.outline()` marks older entries `superseded`. Superseded entries stay in context until a rewrite drops them: an elide or summarize in the same batch drops them (with a prefix cache, only those after its earliest change), and a new version that would put every visible version over the note budget drops them itself and reports `droppedEntries`. A removed key's entries always drop together. Keys are 1-64 letters, digits, `.`, `_`, or `-`. A branch keeps at most 32 live notes; live and superseded versions share a budget of the larger of 4,096 tokens and 10% of the context window. Notes are branch-local, and Pit re-appends the newest version of live notes that a compaction summarized away.
-- `notes()` lists live notes on the active branch with their entry IDs and tokens, marks keys with a change staged in this turn, and reports the note budget.
+- `info()` returns session ID, file, display name, entry counts, leaf ID, context usage, and prompt-cache state (`cache`: `warm`, `cold`, or `unknown`, with `idleSeconds`, `ttlSeconds`, and `refreshedBy`).
+- `getName()` / `setName(name)` reads or sets the session display name.
+- `compact(instructions?)` awaits manual compaction and returns bounded cut-point and token metadata.
+- `outline(options?)` pages model-visible active-branch entries with roles, tools, token and `reprefillTokens` estimates, edit states, `cacheMode`, and `cache` state. Options: `roles`, `tool`, `after`, `limit` (1–200, default 50), and `previewChars` (0–2,000, default 200).
+- `inspectEntry(id, options?)` pages an active-branch entry's original text by `offset` and `limit` (default 20,000, max 40,000), including elided, summarized, or compacted entries. Thinking blocks and images are omitted.
+- `elide(ids, options?)` stages replacing up to 200 tool results or tool-calling assistant turns (with their paired results) by compact stubs pointing to `inspectEntry`. Options: `reason` (one line, max 200 chars) and `when` (`"end"` default, or `"now"`).
+- `summarize({ from, to, summary, when? })` stages replacing a closed range of completed agent turns with a shorter summary (capped at `0.8 ×` compaction `reserveTokens` and the model's output limit).
+- `setNote(key, content | null)` stages appending, updating, or removing (`null`) a keyed working note (`<model-note key="…">`). Keys are 1–64 `[A-Za-z0-9._-]`; max 32 live notes per branch, sharing a budget of `max(4,096, 10% of context window)`.
+- `notes()` lists live notes on the active branch, pending changes staged in this turn, and the note budget.
 
-Context edits are staged, not applied, and take effect only when the TypeScript call that staged them succeeds; a tree change discards them. Notes, and edits passed `when: "now"`, take effect at the end of the current turn, starting with the next model request. A target can be staged once until its edit applies.
-
-By default an elide or summarize waits for the run to end, and its receipt reports `appliesAt: "run_end"`. Mid-run the prompt cache is always warm, so an edit there always rewrites it. A deferred edit is applied when the agent settles, so its rewrite falls on the next prompt's request, which often comes after the cache has expired and rewrites the conversation anyway. Its targets stay pending until then. Pass `when: "now"` for a cleanup early in a long run, where the smaller context pays back within the run. Once context reaches 50% of the window, deferred edits apply at the next turn end instead. A failed call, a tree change, a new session, or a reload discards them. User messages, other extensions' messages, summaries, notes, and the running turn are protected. Edits are one-way for the model: `inspectEntry` reads any original without putting it back in context. Pi records edits as branch-local `context_edit` entries: `/tree` to a point before an edit shows the original again, and raw history, exports, and usage accounting are unchanged. Pit records each applied batch in a `pit.context-edit` entry, which the transcript shows as one row per operation with its token effect; expanded, it lists the entry IDs and the re-prefill estimate. The chat view keeps showing the original messages, because an edit changes only what the model receives.
-
-Re-prefill estimates follow how the active model's provider caches the prompt, which edit receipts, `outline()`, and each operation in a `pit.context-edit` entry report as `cacheMode`. Anthropic Messages, Bedrock Converse, and OpenAI-compatible APIs with Anthropic-style `cache_control`, such as OpenRouter's Anthropic models, cache only at the breakpoints Pi places on the tools, the system prompt, and the last user message (`breakpoints`), so changing any earlier entry rewrites the whole conversation after the system prompt. OpenAI Responses and other Chat Completions APIs reuse the longest unchanged prefix (`prefix`), so they re-prefill from the earliest changed entry to the leaf. Other APIs get the whole-conversation estimate as an upper bound (`unknown`). The whole-conversation figure is Pi's reported context usage less the system prompt when that is known, and never less than Pit's own estimate, because Pi's per-entry estimates count four characters per token and only the visible text of thinking; Pit scales its estimate of the freed tokens by the same measurement. Adding a new note re-prefills only the note in every mode.
-
-When the TypeScript tool is active and context usage first crosses 50% or 75% of the window, Pit appends a short displayed `pit.context-pressure` notice at the end of the turn. In windows larger than 400K tokens, context first reaching 200K tokens also earns a notice, because every request already resends that much; the transcript row names the threshold. The notice reports usage and points to these functions. It is skipped when the turn already applies context edits or was aborted. Earlier notices stay in context because they are small and omitting one would re-prefill everything after it; a compaction that removes them lets the thresholds notice again.
+Context edits and notes apply only when the call succeeds; `elide` and `summarize` default to `run_end` (`when: "end"`), while notes and `when: "now"` edits apply at `turn_end`. See [Context management](context-management.md) for prompt-cache modes, deferral rules, note garbage collection, pressure notices, and protected entries.
 
 ### `commands`
 

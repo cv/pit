@@ -105,10 +105,11 @@ The execution pipeline deliberately separates **prepare**, **run**, and **commit
 
 ### Semantic validation
 
-`src/sandbox/validation.ts` creates an in-memory TypeScript program with three virtual files:
+`src/sandbox/validation.ts` creates an in-memory TypeScript program with four virtual files (with diagnostic formatting and hints in `src/sandbox/validation-diagnostics.ts`):
 
 - the generated global function contract and allowed sandbox globals;
-- declarations and source signatures for reachable saved functions; and
+- declarations for effective models, tools, and saved functions;
+- saved-function source signatures for reachable definitions; and
 - the submitted program wrapper.
 
 Validation uses strict ES2022 compiler settings without emitting JavaScript. Diagnostics are deduplicated, bounded, and rewritten to locations in the submitted source. The actual serialized `params` value is included in validation so obvious input-shape mismatches fail before guest execution starts.
@@ -310,13 +311,14 @@ Text budgets and bounding primitives live in `src/shared/bounds.ts`. Data return
 Pit is organized around feature boundaries:
 
 - `src/host/` owns native-function dispatch and Pi control handlers.
+- `src/context/` owns active-context inspection, elision, summarization, keyed notes, prompt-cache estimation, and context-pressure notices on Pi.
 - `src/functions/` owns the global catalog and contracts, source command composition, and session/project/user functions, including state, persistence, dependency analysis, promotion, removal, and scoped runtime generation.
 - `src/sandbox/` owns validation, compilation, wire protocol, process lifecycle, dispatch, and restricted execution.
 - `src/tool/` is the application adapter for TypeScript tool orchestration, rendering, source formatting, timing, metadata, and failure context.
 - `src/process/` owns host-process execution, bounded process results, and process-runner behavior.
 - `src/workspace/` owns workspace paths, hashed reads and edits, search, and regex worker behavior.
 - `src/execution/` owns progress snapshots, host-call traces, and dashboard models.
-- `src/durable/` adapts the TypeScript tool to pi-durable hosts: the extension, the tool call adapter, conversation-entry session functions, and prompt sections. It must not value-import Pi's coding agent, Pi's TUI, TypeBox, or anything that does; `test/durable/isolation.test.ts` loads it with those packages blocked.
+- `src/durable/` adapts the TypeScript tool to pi-durable hosts: the extension, tool registration (`tool.ts`) and execution (`tool-execution.ts`), conversation-entry session functions, durable context editing/collapse (`src/durable/context/`), and prompt sections. It must not value-import Pi's coding agent, Pi's TUI, TypeBox, or anything that does; `test/durable/isolation.test.ts` loads it with those packages blocked.
 - `src/renderers/` contains TUI and result presentation. Only renderer modules, the tool adapter, and root composition may depend on them.
 - `src/shared/` contains neutral helpers safe for lower-level domains. `host-platform.ts` holds the helpers shared modules take from their host (size formatting, the file mutation queue, the agent and configuration directories): the Pi extension installs Pi's, and other hosts keep Node implementations that follow Pi's defaults.
 - `src/generated/` contains generated artifacts and must not be edited manually.
@@ -336,23 +338,25 @@ Files directly under `src/` are composition entry points or true cross-domain ad
 
 ## Where to make a change
 
-| Change                              | Start here                                        | Usually also inspect                                                        |
-| ----------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------- |
-| Add or change a global function     | `src/functions/globals/<name>.ts`                 | global catalog, source or host implementation, generated contract, renderer |
-| Change TypeScript request semantics | `src/tool/typescript.ts`                          | preparation, sandbox run, result renderers                                  |
-| Change validation or compilation    | `src/sandbox/validation.ts` or `program.ts`       | generated contract, function graph, scoped runtime                          |
-| Change guest isolation or protocol  | `src/sandbox/codemode-executor.ts`                | guest source, dispatcher, security tests                                    |
-| Change saved-function scope         | `src/functions/state.ts` and `unified-runtime.ts` | preparation, reconciliation, graph, removal                                 |
-| Change persistent storage           | `src/functions/storage/`                          | lifecycle, service, project integration tests                               |
-| Change workspace edits              | `src/workspace/hashline.ts` and `host-handler.ts` | read/search, concurrency tests                                              |
-| Change process behavior             | `src/process/`                                    | host dispatcher, progress, process renderer                                 |
-| Change partial/final presentation   | `src/execution/` and `src/renderers/`             | tool adapter and extension smoke tests                                      |
-| Change pi-durable hosting           | `src/durable/`                                    | native dispatcher, host context, durable tests                              |
+| Change                              | Start here                                        | Usually also inspect                                                            |
+| ----------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Add or change a global function     | `src/functions/globals/<name>.ts`                 | global catalog, source or host implementation, generated contract, renderer     |
+| Change TypeScript request semantics | `src/tool/typescript.ts`                          | preparation, sandbox run, result renderers                                      |
+| Change validation or compilation    | `src/sandbox/validation.ts` or `program.ts`       | `validation-diagnostics.ts`, generated contract, function graph, scoped runtime |
+| Change guest isolation or protocol  | `src/sandbox/codemode-executor.ts`                | guest source, dispatcher, security tests                                        |
+| Change saved-function scope         | `src/functions/state.ts` and `unified-runtime.ts` | preparation, reconciliation, graph, removal                                     |
+| Change persistent storage           | `src/functions/storage/`                          | lifecycle, service, project integration tests                                   |
+| Change workspace edits              | `src/workspace/hashline.ts` and `host-handler.ts` | read/search, concurrency tests                                                  |
+| Change process behavior             | `src/process/`                                    | host dispatcher, progress, process renderer                                     |
+| Change partial/final presentation   | `src/execution/` and `src/renderers/`             | tool adapter and extension smoke tests                                          |
+| Change pi-durable hosting           | `src/durable/`                                    | native dispatcher, host context, durable tests                                  |
+| Change context editing or notes     | `src/context/` or `src/durable/context/`          | `session` handlers, context renderers, context tests                            |
 
 ## Tests and architecture gates
 
 Tests are grouped by behavior under `test/`, mirroring source domains where useful:
 
+- `test/durable/`
 - `test/globals/`
 - `test/execution/`
 - `test/extension/`
@@ -364,6 +368,6 @@ Tests are grouped by behavior under `test/`, mirroring source domains where usef
 - `test/tool/`
 - `test/workspace/`
 
-Shared extension harnesses live in `test/support/`. Split suites by behavior rather than requiring one test file per source file.
+Shared harnesses live in `test/support/` and `test/helpers/`. Split suites by behavior rather than requiring one test file per source file.
 
 The standard static gate runs generated-contract drift detection, architecture checks, TypeScript, Oxlint, and Oxfmt. The test and coverage gates exercise host-guest boundaries and the package verification gate checks the files distributed by the GitHub tag. Changes to TUI, extension lifecycle, saved-function loading, sandbox behavior, partial updates, or renderers also require a `/reload` smoke test because those boundaries depend on live Pi integration.

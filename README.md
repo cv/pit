@@ -36,7 +36,7 @@ Want to see what that looks like over time? [I Wasn't Trying to Build an App](do
 
 ## Install and update
 
-Pit needs Node 22.19 or newer. It supports the Pi version it pins in `package-lock.json`, currently Pi 1.8.0; other Pi versions are not supported. Prebuilt runtimes are available for Linux, macOS, and Windows on ARM64 or x64.
+Pit needs Node 22.19 or newer. It supports the Pi version it pins in `package-lock.json`, currently Pi 1.8.0; other Pi versions are not supported.
 
 Install the latest version:
 
@@ -76,16 +76,25 @@ Hosts built on [pi-durable](https://www.npmjs.com/package/@earendil-works/pi-dur
 
 ## Documentation
 
-Start at the [documentation index](docs/README.md), or go directly to:
+Start at the [documentation index](docs/README.md), or jump straight to a topic:
 
-- [Understand a call](docs/usage.md): how the agent combines operations, edits safely, and handles results.
-- [Make Pit fit your setup](docs/configuration.md): installation options, tool visibility, and trusted project functions.
-- [Look up an API](docs/reference.md): available functions, parameters, and limits.
-- [Resolve a problem](docs/troubleshooting.md): installation and runtime diagnostics.
-- [Saved functions](docs/saved-functions.md): reusable workflows and their lifecycle.
-- [Security model](docs/security.md): the sandbox, injected capabilities, and trust boundaries.
-- [pi-durable hosts](docs/durable.md): Pit's tool outside Pi, for hosts such as pi-action.
-- [Contributing](CONTRIBUTING.md): local development and review requirements.
+**Use Pit**
+
+- [Using Pit](docs/usage.md): combining operations, editing safely, viewing images, and reading TUI results.
+- [Saved functions](docs/saved-functions.md): reusable workflows, scopes, overrides, and promotion.
+- [Context management](docs/context-management.md): eliding stale turns, summaries, working notes, and prompt-cache impact.
+- [Configuration](docs/configuration.md): installation scopes, tool visibility, and function directories.
+- [Reference](docs/reference.md): tool parameters, global functions, defaults, and limits.
+- [Troubleshooting](docs/troubleshooting.md): common symptoms and recovery steps.
+
+**Host & extend**
+
+- [Security model](docs/security.md): sandbox isolation, host authority, and trust boundaries.
+- [pi-durable hosts](docs/durable.md): running Pit's tool outside Pi on hosts such as pi-action.
+
+**Contribute**
+
+- [Contributing](CONTRIBUTING.md): local development, checks, and PR expectations.
 - [Architecture](docs/architecture.md) and [releasing](docs/releasing.md): maintainer guides.
 
 ## Support

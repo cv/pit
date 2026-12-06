@@ -4,6 +4,19 @@
 
 Keep an operation when representative use has shown it is worth repeating. Prefer extending or composing an existing function over adding another name for the same intent.
 
+## Scopes at a glance
+
+Definitions resolve in strict precedence order: **`session` → `project` → `user` → `global`**.
+
+| Scope     | Stored in                                       | Loaded when                                   | Confirmation needed          | Overridable               |
+| --------- | ----------------------------------------------- | --------------------------------------------- | ---------------------------- | ------------------------- |
+| `session` | Active session branch (custom entries)          | Current branch (survives `/reload` & `/tree`) | None (auto-saved on success) | Yes                       |
+| `project` | `paths.project` (default `.pi/functions/`)      | Project is trusted by Pi                      | Pi: none · pi-durable: yes   | Yes                       |
+| `user`    | `paths.user` (default `~/.pi/agent/functions/`) | Always (trusted and untrusted projects)       | Interactive confirmation     | Yes                       |
+| `global`  | Immutable built-ins shipped by Pit              | Always                                        | Read-only                    | Yes, except `functions.*` |
+
+User-authored source across `session`, `project`, and `user` shares these quotas: **64 functions**, **100 KB** per function, and **1 MB** combined. Built-ins do not count toward them.
+
 ## Reuse a workflow
 
 Use a named top-level function for work that can recur:

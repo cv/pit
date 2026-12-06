@@ -7,7 +7,7 @@ Thank you for helping improve Pit. Participation is governed by [CODE_OF_CONDUCT
 - Node.js 22.22.2, 24.15, or 26 or newer, which npm 12.2.3 needs; Pit itself runs on Node 22.19 or
   newer
 - npm 12.2.3
-- Pi 1.3.0 for interactive testing, the version `package-lock.json` pins
+- Pi matching the version pinned in `package-lock.json` (see [README.md](README.md#install-and-update)) for interactive testing
 - jq on `PATH` for the saved-function query tests, which are skipped locally without it and
   required in CI
 
@@ -27,7 +27,7 @@ Load local source for interactive development:
 pi --no-extensions -e ./src/index.ts
 ```
 
-`--no-extensions` disables discovered and configured extensions while the explicit `-e` loads this checkout. This avoids accidentally testing an installed copy alongside local source. See the [native runtime guide](native/wasmtime-executor/README.md) if you need to build or smoke-test the addon itself.
+`--no-extensions` disables discovered and configured extensions while the explicit `-e` loads this checkout, avoiding accidentally testing an installed copy alongside local source.
 
 ## Make changes
 
@@ -59,20 +59,20 @@ Format only files you changed with `npx oxfmt --write <files>`. Use `npx oxlint 
 
 Test observable behavior rather than implementation tokens or copied prose. Prefer named `it.each` cases when setup and assertions are shared; keep lifecycle, concurrency, and ordering workflows explicit.
 
-For TUI, extension loading, saved functions, sandbox execution, partial updates, or renderer behavior, also reload Pi and exercise the changed behavior interactively. Inspect collapsed and expanded views, running and final states, relevant failures, and realistic terminal widths. Headless tests do not replace this acceptance. Restart Pi instead of reloading after a native addon change.
+For TUI, extension loading, saved functions, sandbox execution, partial updates, or renderer behavior, also reload Pi and exercise the changed behavior interactively. Inspect collapsed and expanded views, running and final states, relevant failures, and realistic terminal widths. Headless tests do not replace this acceptance.
 
 ## Documentation ownership
 
 Keep one canonical home for each detailed contract; summarize and link elsewhere.
 
 - `README.md`: what Pit is, why to try it, installation, first use, and navigation.
-- `docs/usage.md`, `docs/saved-functions.md`, and `docs/configuration.md`: task-oriented user guides.
+- `docs/usage.md`, `docs/saved-functions.md`, `docs/context-management.md`, and `docs/configuration.md`: task-oriented user guides.
 - `docs/reference.md`: public tool parameters, global methods, defaults, and limits; exact declarations derive from the global definitions, not manually edited generated files.
 - `docs/security.md`: threat model and runtime guarantees; `SECURITY.md` owns reporting and supported-release policy.
 - `docs/architecture.md`: internal components, invariants, and source ownership.
 - `CONTRIBUTING.md`: the human contributor path; `docs/releasing.md` owns release procedure.
 - `AGENTS.md` and `.pi/skills/`: agent instructions and detailed workflows, not the sole home of essential human contribution requirements.
-- Subsystem READMEs: local build instructions and subsystem-specific conventions.
+- Subsystem READMEs: local conventions and workflow boundaries.
 - `CHANGELOG.md`: release changes; case studies: historical experience, clearly separated from current reference.
 
 Add new pages to the [documentation index](docs/README.md), check relative links and moved heading links, and avoid duplicating version numbers or method signatures unnecessarily. See the [release guide](docs/releasing.md) for publication and installed-tag verification.
