@@ -100,7 +100,7 @@ jobs:
           echo "extension=$extension" >> "$GITHUB_OUTPUT"
 
       - name: Run pi-action
-        uses: cv/pi-action@27723deedf4b41e99924171402c657c8d4e9ff69 # v2.5.4
+        uses: cv/pi-action@839f8b96fb115b6caff9e49806c12f74c54baf9d # v2.5.5
         with:
           github_token: ${{ steps.app.outputs.token }}
           provider: nvidia
