@@ -40,7 +40,7 @@ export interface ImageCollector {
   load(path: unknown, signal?: AbortSignal): Promise<ImageBlock>;
 }
 
-export const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
+const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 export const MAX_ENCODED_BYTES = 5 * 1024 * 1024;
 // Per invocation, so one loop over a directory cannot flood the conversation with images.
 const MAX_IMAGES = 8;

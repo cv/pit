@@ -109,7 +109,7 @@ export function renderNotice(
   return new Text(lines.join("\n"), 1, 0);
 }
 
-export function renderImitatedCall(
+function renderImitatedCall(
   message: CustomMessage,
   options: { expanded: boolean },
   theme: Theme,

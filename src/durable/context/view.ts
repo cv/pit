@@ -97,7 +97,7 @@ export function messageTokens(message: Message): number {
   return Math.ceil(chars / 4) + images * IMAGE_TOKENS;
 }
 
-export function messagesTokens(messages: readonly Message[]): number {
+function messagesTokens(messages: readonly Message[]): number {
   return messages.reduce((sum, message) => sum + messageTokens(message), 0);
 }
 
@@ -192,6 +192,46 @@ export async function readContextView(
  * from its head through the tail, each contributing its messages after the newest edit that targets
  * it. `callId` is the running tool call, if any; its turn is protected.
  */
+function contextItemState(edited: boolean, operation: EditProvenance | undefined): ContextState {
+  if (!edited) return "original";
+  if (operation?.operation === "elide" || operation?.operation === "collapse") return "elided";
+  if (operation?.operation === "summarize") return "summarized";
+  return "replaced";
+}
+
+function buildContextItem(input: {
+  entry: EntryRecord;
+  first: Message;
+  messages: readonly Message[];
+  edited: boolean;
+  provenance: ReadonlyMap<string, EditProvenance>;
+  currentTurn: boolean;
+}): ContextItem {
+  const { entry, first, messages, edited, provenance, currentTurn } = input;
+  const id = String(entry.id);
+  const role = roleOf(entry, first);
+  const calls =
+    first.role === "assistant"
+      ? first.content.flatMap((block) => (block.type === "toolCall" ? [block] : []))
+      : [];
+  const operation = edited ? provenance.get(id) : undefined;
+  const protectedReason = currentTurn ? "current turn" : PROTECTED[role];
+  const toolCallIds =
+    first.role === "toolResult" ? [first.toolCallId] : calls.map((call) => call.id);
+  return {
+    id,
+    entry,
+    role,
+    messages,
+    tokens: messagesTokens(messages),
+    state: contextItemState(edited, operation),
+    tools: first.role === "toolResult" ? [first.toolName] : calls.map((call) => call.name),
+    toolCallIds,
+    ...(protectedReason ? { protectedReason } : {}),
+    ...(operation?.carrier === id ? { covers: operation.covers } : {}),
+  };
+}
+
 export function buildContextView(
   { head, entries }: ActiveRange,
   callId: string | undefined,
@@ -216,34 +256,23 @@ export function buildContextView(
       continue;
     }
     if (messages.length === 0) continue;
-    const id = String(entry.id);
-    const role = roleOf(entry, first);
-    const calls =
-      first.role === "assistant"
-        ? first.content.flatMap((block) => (block.type === "toolCall" ? [block] : []))
-        : [];
-    if (calls.some((call) => call.id === callId)) currentTurn = true;
-    const operation = edited ? provenance.get(id) : undefined;
-    const state: ContextState = !edited
-      ? "original"
-      : operation?.operation === "elide" || operation?.operation === "collapse"
-        ? "elided"
-        : operation?.operation === "summarize"
-          ? "summarized"
-          : "replaced";
-    const protectedReason = currentTurn ? "current turn" : PROTECTED[role];
-    items.push({
-      id,
-      entry,
-      role,
-      messages,
-      tokens: messagesTokens(messages),
-      state,
-      tools: first.role === "toolResult" ? [first.toolName] : calls.map((call) => call.name),
-      toolCallIds: first.role === "toolResult" ? [first.toolCallId] : calls.map((call) => call.id),
-      ...(protectedReason ? { protectedReason } : {}),
-      ...(operation?.carrier === id ? { covers: operation.covers } : {}),
-    });
+    if (
+      !currentTurn &&
+      first.role === "assistant" &&
+      first.content.some((block) => block.type === "toolCall" && block.id === callId)
+    ) {
+      currentTurn = true;
+    }
+    items.push(
+      buildContextItem({
+        entry,
+        first,
+        messages,
+        edited: edited !== undefined,
+        provenance,
+        currentTurn,
+      }),
+    );
   }
   const byId = new Map(items.map((item) => [item.id, item]));
   const results = new Map(

@@ -5,8 +5,8 @@ import {
   projectFunctionCatalog,
   userFunctionCatalog,
 } from "../../src/functions/persistent-functions.js";
+import { formatPitSkillsForPrompt } from "../../src/functions/skill-prompt.js";
 import type { PersistentFunctionMetadata } from "../../src/functions/source.js";
-import { formatPitSkillsForPrompt } from "../../src/skill-prompt.js";
 import { savedFunctionCatalogNotice } from "../../src/tool/result.js";
 import { textSize } from "../support/prompt-metadata.js";
 

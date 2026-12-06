@@ -61,10 +61,6 @@ class SavedFunctionDependencyGraph {
     this.#names = new Set(this.#sources.keys());
   }
 
-  get referenceCacheEntries(): number {
-    return this.#referenceCache.size;
-  }
-
   directReferences(source: string): readonly string[] {
     if (this.#names.size === 0) return [];
     const key = sourceFingerprint(source);

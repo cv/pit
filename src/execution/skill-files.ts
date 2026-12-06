@@ -33,10 +33,7 @@ function inside(parent: string, path: string): string | undefined {
  * The loaded skill a file belongs to: the skill whose file it is, else the innermost `SKILL.md`
  * skill whose directory contains it. A skill file outside a `SKILL.md` layout owns no directory.
  */
-export function classifySkillFile(
-  path: string,
-  skills: readonly KnownSkill[],
-): SkillFile | undefined {
+function classifySkillFile(path: string, skills: readonly KnownSkill[]): SkillFile | undefined {
   let owner: { skill: KnownSkill; rel: string } | undefined;
   for (const skill of skills) {
     const skillFile = resolve(skill.filePath);

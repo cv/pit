@@ -18,7 +18,7 @@ export interface CollapseSettings {
 
 export type CollapseOption = { keepRuns?: number; minTokens?: number } | false;
 
-export const DEFAULT_COLLAPSE: Readonly<CollapseSettings> = { keepRuns: 1, minTokens: 32_000 };
+const DEFAULT_COLLAPSE: Readonly<CollapseSettings> = { keepRuns: 1, minTokens: 32_000 };
 
 export function resolveCollapse(option: CollapseOption | undefined): CollapseSettings | undefined {
   if (option === false) return undefined;

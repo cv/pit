@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { getNamedFunctionName } from "../../src/functions/source.js";
 import { prepareSandboxProgram } from "../../src/sandbox/program.js";
-import { PROMPT_GUIDELINES, proseSize } from "../../src/tool/metadata.js";
+import { PROMPT_GUIDELINES } from "../../src/tool/metadata.js";
 import { cleanupHarness, setupHarness, tool } from "../support/extension-fixture.js";
 import { measurePrompt, schemaDescriptions } from "../support/prompt-metadata.js";
 
@@ -56,14 +56,6 @@ describe("emitted Pit prompt", () => {
     expect(PROMPT_GUIDELINES.join("\n")).toContain(
       "raw reads and command output can reach 4 MB, but only the returned value reaches you, within 50 KB",
     );
-  });
-
-  it.each([
-    { bytes: 4_000_000, text: "4 MB" },
-    { bytes: 51_200, text: "50 KB" },
-    { bytes: 1_000_000, text: "1 MB" },
-  ])("writes $bytes bytes as $text", ({ bytes, text }) => {
-    expect(proseSize(bytes)).toBe(text);
   });
 
   it("budgets all fixed prose without adding the schema twice", () => {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { formatPitSkillsForPrompt } from "../../src/skill-prompt.js";
+import { formatPitSkillsForPrompt } from "../../src/functions/skill-prompt.js";
 import { beforeAgentStart, cleanupHarness, setupHarness } from "../support/extension-fixture.js";
 
 beforeEach(setupHarness);

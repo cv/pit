@@ -63,6 +63,40 @@ export class HostCallDispatcher {
     this.#dispatch(message);
   }
 
+  #rejectIfDisallowed(
+    message: HostCallMessage,
+    finishTrace: (status: Exclude<HostCallTraceStatus, "running">) => void,
+  ): boolean {
+    const { id, namespace, method } = message;
+    const call = `${namespace}.${method}`;
+    if (
+      namespace !== "__pit" &&
+      this.options.allowedCalls &&
+      !this.options.allowedCalls.has(call)
+    ) {
+      this.options.send({ type: "response", id, error: `Function grant does not allow ${call}` });
+      finishTrace("rejected");
+      return true;
+    }
+    if (this.#callCount > this.options.maximumCalls) {
+      this.options.send({
+        type: "response",
+        id,
+        error: `RPC call limit exceeded (${this.options.maximumCalls})`,
+      });
+      finishTrace("rejected");
+      return true;
+    }
+    // A queued call that outlived its program never reaches its handler.
+    const stopped = stoppedStatus(this.options.signal);
+    if (stopped) {
+      this.options.send({ type: "response", id, error: `TypeScript execution ${stopped}` });
+      finishTrace(stopped);
+      return true;
+    }
+    return false;
+  }
+
   #dispatch(message: HostCallMessage): void {
     const { id, namespace, method, args } = message;
     this.#callCount++;
@@ -79,38 +113,7 @@ export class HostCallDispatcher {
     this.#report(trace);
     const finishTrace = (status: Exclude<HostCallTraceStatus, "running">) =>
       this.#report(finishHostCallTrace(trace, status));
-
-    const call = `${namespace}.${method}`;
-    if (
-      namespace !== "__pit" &&
-      this.options.allowedCalls &&
-      !this.options.allowedCalls.has(call)
-    ) {
-      this.options.send({
-        type: "response",
-        id,
-        error: `Function grant does not allow ${call}`,
-      });
-      finishTrace("rejected");
-      return;
-    }
-
-    if (this.#callCount > this.options.maximumCalls) {
-      this.options.send({
-        type: "response",
-        id,
-        error: `RPC call limit exceeded (${this.options.maximumCalls})`,
-      });
-      finishTrace("rejected");
-      return;
-    }
-    // A queued call that outlived its program never reaches its handler.
-    const stopped = stoppedStatus(this.options.signal);
-    if (stopped) {
-      this.options.send({ type: "response", id, error: `TypeScript execution ${stopped}` });
-      finishTrace(stopped);
-      return;
-    }
+    if (this.#rejectIfDisallowed(message, finishTrace)) return;
 
     this.#activeCalls++;
     let task: Promise<void>;

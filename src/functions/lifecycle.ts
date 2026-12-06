@@ -7,13 +7,13 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 import { cacheState } from "../context/cache-state.js";
-import { formatPitSkillsForPrompt } from "../skill-prompt.js";
 import { keepsSystemUpdates, planCatalogSections, recordedCatalogs } from "./catalog-sections.js";
 import { reconstructFunctions } from "./core.js";
 import { functionRelativePath } from "./identifier.js";
 import { registerFunctionManager } from "./manager.js";
 import { userFunctionCatalog, projectFunctionCatalog } from "./persistent-functions.js";
 import { projectDirectory, type SavedFunctionService } from "./service.js";
+import { formatPitSkillsForPrompt } from "./skill-prompt.js";
 import type { FunctionState } from "./state.js";
 import { reconcileFunctionState, resetFunctionUsage, stateFunctionEnvironment } from "./state.js";
 import { resolveFunctionPaths } from "./storage/paths.js";

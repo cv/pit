@@ -25,7 +25,7 @@ interface Block {
  * tool (#409); nothing runs, yet the transcript reads like a finished call. A record quoted inside
  * prose or a code block does not end the message on its own line, so it does not count.
  */
-export function imitatesElidedCall(message: unknown): boolean {
+function imitatesElidedCall(message: unknown): boolean {
   const { role, content } = (message ?? {}) as { role?: unknown; content?: unknown };
   if (role !== "assistant" || !Array.isArray(content)) return false;
   const blocks = content as Block[];

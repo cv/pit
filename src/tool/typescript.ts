@@ -27,6 +27,7 @@ import { LIMITS } from "../shared/bounds.js";
 import { createImageCollector, type ImageCollector } from "../workspace/view-image.js";
 import {
   captureTypeScriptFailure,
+  recoverableSummary,
   registerTypeScriptFailureEnrichment,
   type TypeScriptFailureDetails,
 } from "./failure-context.js";
@@ -188,6 +189,30 @@ async function executeSandboxValue({
   );
 }
 
+function recordToolFailure(
+  request: TypeScriptToolExecution,
+  error: unknown,
+  state: {
+    completedCalls: CompletedCallJournal;
+    functionActivity: FunctionActivity[];
+    executionProgress: ExecutionProgressController;
+    timings: ExecutionTimingRecorder;
+  },
+): void {
+  const { completedCalls, functionActivity, executionProgress, timings } = state;
+  // A later program can recover what this one consumed before failing.
+  request.recoverableCalls.retain(request.id, completedCalls);
+  request.pendingFailures.set(
+    request.id,
+    captureTypeScriptFailure(
+      error,
+      functionActivity,
+      { ...executionProgress.snapshot(), timings: timings.finish() },
+      recoverableSummary(request.id, completedCalls),
+    ),
+  );
+}
+
 async function executeTypeScriptTool(request: TypeScriptToolExecution) {
   const completedCalls = new CompletedCallJournal();
   const functionActivity: FunctionActivity[] = [];
@@ -270,19 +295,12 @@ async function executeTypeScriptTool(request: TypeScriptToolExecution) {
       ...(terminate ? { terminate: true } : {}),
     };
   } catch (error) {
-    // A later program can recover what this one consumed before failing.
-    request.recoverableCalls.retain(request.id, completedCalls);
-    request.pendingFailures.set(
-      request.id,
-      captureTypeScriptFailure(
-        error,
-        functionActivity,
-        { ...executionProgress.snapshot(), timings: timings.finish() },
-        completedCalls.size > 0
-          ? { toolCallId: request.id, calls: completedCalls.size, omitted: completedCalls.omitted }
-          : undefined,
-      ),
-    );
+    recordToolFailure(request, error, {
+      completedCalls,
+      functionActivity,
+      executionProgress,
+      timings,
+    });
     throw error;
   } finally {
     executionProgress.flush();

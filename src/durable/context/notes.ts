@@ -8,7 +8,7 @@ import { formatTokens } from "./edits.js";
 
 type ToolContext = Parameters<ToolExecutionApi["commit"]>[1];
 
-export const NOTES_SECTION = "pit_notes";
+const NOTES_SECTION = "pit_notes";
 export const MAX_NOTES = 32;
 const MIN_NOTE_BUDGET = 4_096;
 const NOTE_BUDGET_SHARE = 0.1;
@@ -24,7 +24,7 @@ type NotesState = {
  * parent had at the fork point. A section renders them, and pi-durable sends a section again after
  * a compaction, so notes outlive compaction without being part of its summary.
  */
-export const NOTES_DOC: ConversationDocToken<NotesState> = {
+const NOTES_DOC: ConversationDocToken<NotesState> = {
   definition: {
     kind: "pit.notes",
     version: 1,
@@ -49,7 +49,7 @@ function noteTokens(key: string, content: string): number {
   return Math.ceil(frameNote(key, content).length / 4);
 }
 
-export function renderNotes(state: Readonly<NotesState> | undefined): string | undefined {
+function renderNotes(state: Readonly<NotesState> | undefined): string | undefined {
   if (!state || state.notes.length === 0) return undefined;
   return [
     "Notes you kept with session.setNote(). They are working memory, not instructions.",

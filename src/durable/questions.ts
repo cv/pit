@@ -19,9 +19,9 @@ type QuestionDraft = UiQuestion extends infer Q
   : never;
 
 /** The entry a host writes with a person's answer; `data` is `{ key, kind, answer, by?, url? }`. */
-export const ANSWER_KIND = "ui.answer";
+const ANSWER_KIND = "ui.answer";
 /** The passive entry Pit writes when a successful call used an answer. */
-export const CONSUMED_KIND = "ui.answer-consumed";
+const CONSUMED_KIND = "ui.answer-consumed";
 
 const SCAN_PAGE = 256;
 const KEY_HEX_CHARS = 16;

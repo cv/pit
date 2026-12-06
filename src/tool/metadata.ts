@@ -5,7 +5,7 @@ import { hostPlatform } from "../shared/host-platform.js";
 export const PROMPT_SNIPPET = "Execute TypeScript with explicit function dependencies";
 
 /** A byte budget as prose, in decimal units: 4,000,000 bytes is "4 MB", 51,200 bytes "50 KB". */
-export function proseSize(bytes: number): string {
+function proseSize(bytes: number): string {
   if (bytes >= 1_000_000) return `${Math.round(bytes / 1_000_000)} MB`;
   return `${Math.round(bytes / 1024)} KB`;
 }
