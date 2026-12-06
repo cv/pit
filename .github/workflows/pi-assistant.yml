@@ -104,16 +104,17 @@ jobs:
         with:
           github_token: ${{ steps.app.outputs.token }}
           provider: nvidia
-          model: aws/anthropic/bedrock-claude-opus-5-5
+          model: gcp/google/gemini-4-neon
           api_key: ${{ secrets.NVIDIA_API_KEY }}
-          provider_base_url: https://inference-api.nvidia.com
-          provider_api: anthropic-messages
-          model_name: Opus 5.5
+          provider_base_url: https://inference-api.nvidia.com/v1
+          provider_api: openai-completions
+          model_name: Gemini 4 Neon
           model_reasoning: true
           model_input: text,image
-          model_context_window: 1050000
-          model_max_tokens: 128000 # Bedrock's maximum for Opus 5.5
-          compat_force_adaptive_thinking: true
+          model_context_window: 1048576
+          model_max_tokens: 65536
+          compat_supports_developer_role: false
+          compat_supports_reasoning_effort: true
           # A released pit (or a PR's pinned head, above), not this checkout: pi edits the checkout, and its
           # tools shouldn't change under it.
           extensions: ${{ steps.pit.outputs.extension }}
