@@ -44,17 +44,17 @@
     ]
   },
   "dependencies": {
-    "@earendil-works/pi-codemode": "1.6.1",
+    "@earendil-works/pi-codemode": "1.8.0",
     "oxfmt": "0.79.0",
     "tinyglobby": "^0.2.17",
     "typescript": "^6.0.3"
   },
   "devDependencies": {
-    "@earendil-works/chord": "1.6.1",
-    "@earendil-works/pi-ai": "1.6.1",
-    "@earendil-works/pi-coding-agent": "1.6.1",
-    "@earendil-works/pi-durable": "1.6.1",
-    "@earendil-works/pi-tui": "1.6.1",
+    "@earendil-works/chord": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@earendil-works/pi-durable": "1.8.0",
+    "@earendil-works/pi-tui": "1.8.0",
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "^5.1.2",
     "oxlint": "1.94.0",
@@ -83,9 +83,9 @@
   },
   "packageManager": "npm@12.2.3",
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "1.6.1",
-    "@earendil-works/pi-durable": "^1.6.1",
-    "@earendil-works/pi-tui": "1.6.1",
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@earendil-works/pi-durable": "^1.8.0",
+    "@earendil-works/pi-tui": "1.8.0",
     "typebox": "*"
   },
   "peerDependenciesMeta": {

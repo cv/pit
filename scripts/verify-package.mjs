@@ -87,22 +87,40 @@ for (const dependency of piProvided) {
   }
 }
 
-// Pit runs inside Pi, so every package it shares with the pinned Pi must be the exact version
-// that Pi requires: Pi provides the runtime copy, and tests on another version prove nothing.
+// Pit runs inside Pi (and pi-durable hosts), so every package it shares with the pinned Pi
+// packages must be the exact version they require: the host provides the runtime copy, and tests
+// on another version prove nothing.
 const piAgentName = "@earendil-works/pi-coding-agent";
+const piDurableName = "@earendil-works/pi-durable";
 const lockedPiAgent = packageLock.packages?.[`node_modules/${piAgentName}`];
 if (lockedPiAgent?.version !== packageJson.devDependencies?.[piAgentName]) {
   fail(
     `package-lock.json must lock ${piAgentName} ${packageJson.devDependencies?.[piAgentName]}, not ${lockedPiAgent?.version}`,
   );
 }
-for (const [dependency, piRequirement] of Object.entries(lockedPiAgent.dependencies ?? {})) {
-  for (const field of ["dependencies", "devDependencies"]) {
-    const declared = packageJson[field]?.[dependency];
-    if (declared !== undefined && declared !== piRequirement) {
-      fail(
-        `${field}.${dependency} must be ${piRequirement}, the version ${piAgentName} ${lockedPiAgent.version} requires, not ${declared}`,
-      );
+const lockedPiDurable = packageLock.packages?.[`node_modules/${piDurableName}`];
+if (lockedPiDurable?.version !== packageJson.devDependencies?.[piDurableName]) {
+  fail(
+    `package-lock.json must lock ${piDurableName} ${packageJson.devDependencies?.[piDurableName]}, not ${lockedPiDurable?.version}`,
+  );
+}
+if (lockedPiDurable.version !== lockedPiAgent.version) {
+  fail(
+    `devDependencies.${piDurableName} must match ${piAgentName} ${lockedPiAgent.version}, not ${lockedPiDurable.version}`,
+  );
+}
+for (const [ownerName, lockedOwner] of [
+  [piAgentName, lockedPiAgent],
+  [piDurableName, lockedPiDurable],
+]) {
+  for (const [dependency, piRequirement] of Object.entries(lockedOwner.dependencies ?? {})) {
+    for (const field of ["dependencies", "devDependencies"]) {
+      const declared = packageJson[field]?.[dependency];
+      if (declared !== undefined && declared !== piRequirement) {
+        fail(
+          `${field}.${dependency} must be ${piRequirement}, the version ${ownerName} ${lockedOwner.version} requires, not ${declared}`,
+        );
+      }
     }
   }
 }
