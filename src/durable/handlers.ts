@@ -32,6 +32,8 @@ export function createDurableModelsHandler(input: {
     available: (await models.getAvailable(model.provider)).some(({ id }) => id === model.id),
     // pi-durable has no scoped model list; every catalog model is in scope.
     scoped: true,
+    ...(model.label === undefined ? {} : { label: model.label }),
+    ...(model.rank === undefined ? {} : { rank: model.rank }),
   });
   return async (method, args) => {
     /* v8 ignore next -- a conversation that calls tools has a model. */
@@ -50,7 +52,9 @@ export function createDurableModelsHandler(input: {
       });
       const source = availableOnly ? await models.getAvailable() : models.getModels();
       const matches = source.filter((model) =>
-        `${model.provider}/${model.id} ${model.name}`.toLowerCase().includes(query),
+        `${model.provider}/${model.id} ${model.name} ${model.label ?? ""}`
+          .toLowerCase()
+          .includes(query),
       );
       return {
         models: await Promise.all(matches.slice(0, limit).map(metadata)),

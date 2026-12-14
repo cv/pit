@@ -4,7 +4,8 @@ import type {
   ToolLoadoutChanges,
 } from "@earendil-works/pi-coding-agent";
 
-import { createPiToolCatalog, type PiToolCatalog, piToolPrompt } from "./pi-tools.js";
+import { piToolPrompt } from "./pi-tool-discovery.js";
+import { createPiToolCatalog, type PiToolCatalog } from "./pi-tools.js";
 
 const PIT_TOOL_NAME = "typescript";
 
@@ -26,7 +27,7 @@ export function compileToolPatterns(patterns: readonly string[]): RegExp[] {
   );
 }
 
-function isAllowed(selection: PitToolSelection, name: string): boolean {
+export function isToolAllowed(selection: PitToolSelection, name: string): boolean {
   return selection.allowedTools.some((pattern) => pattern.test(name));
 }
 
@@ -40,7 +41,7 @@ export function activatePitTools(pi: ExtensionAPI, selection: PitToolSelection):
     ? pi
         .getAllTools()
         .map(({ name }) => name)
-        .filter((name) => isAllowed(selection, name))
+        .filter((name) => isToolAllowed(selection, name))
     : [];
   pi.setActiveTools([...new Set([PIT_TOOL_NAME, ...pi.getActiveTools(), ...exceptions])]);
 }
@@ -67,7 +68,9 @@ export function pitLoadout(
       .map(({ name }) => name)
       .filter(
         (name) =>
-          name !== PIT_TOOL_NAME && !isAllowed(selection, name) && hiddenByDefault(loadout, name),
+          name !== PIT_TOOL_NAME &&
+          !isToolAllowed(selection, name) &&
+          hiddenByDefault(loadout, name),
       ),
   };
 }

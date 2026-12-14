@@ -179,6 +179,8 @@ type PitModelMetadata = {
   maxTokens: number;
   available: boolean;
   scoped: boolean;
+  label?: string;
+  rank?: number;
 };
 
 type PitModelType = "classifier" | "image";

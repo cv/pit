@@ -54,5 +54,5 @@ export function createCatalogSections(
 /** The host tools `tools.*` reaches in this request, omitted when there are none. */
 export const TOOLS_SECTION: PromptSection = {
   key: "pit_tools",
-  render: (input) => durableToolsPrompt(createDurableToolCatalog(input.agent.callable)),
+  render: (input) => durableToolsPrompt(createDurableToolCatalog(input.agent)),
 };

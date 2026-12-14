@@ -108,7 +108,7 @@ export class DurableTestHost {
     /** More of the root conversation's agent state, such as `modelTools`. */
     agent?: Pick<AgentChange, "modelTools">;
     /** The faux model's image input, such as `input: ["text"]`. Default: text and image. */
-    model?: Pick<FauxModelDefinition, "input" | "inputLimits">;
+    model?: Pick<FauxModelDefinition, "input" | "inputLimits" | "label" | "rank">;
   }) {
     this.#faux = fauxProvider({
       provider: "faux",
@@ -125,10 +125,18 @@ export class DurableTestHost {
     ];
     this.#cwd = input.cwd;
   }
+  #registry: ReturnType<typeof createRegistry> | undefined;
+
+  /** Installs or replaces an extension in the live Harness registry. */
+  install(extension: Extension): void {
+    if (!this.#registry) throw new Error("Harness is not open");
+    this.#registry.install(extension);
+  }
 
   async #open(): Promise<Harness> {
     if (this.#harness) return this.#harness;
     const registry = createRegistry();
+    this.#registry = registry;
     for (const extension of this.#extensions) registry.install(extension);
     const cwd = this.#cwd;
     this.#harness = await Harness.open(

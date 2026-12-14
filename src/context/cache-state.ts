@@ -44,11 +44,16 @@ export function cacheState(
   const ttlSeconds = promptCacheTtlSeconds(model, env) ?? null;
   let refreshedAt: number | undefined;
   let refreshedBy: CacheState["refreshedBy"] = null;
+  const segment: SessionEntry[] = [];
   for (const entry of [...branch].reverse()) {
     if (entry.type === "compaction" || entry.type === "branch_summary") break;
+    segment.push(entry);
+  }
+  const acceptedModels = acceptedModelKeys(segment, model);
+  for (const entry of segment) {
     const touch = cacheTouch(entry);
     if (!touch) continue;
-    if (touch.model !== `${model?.provider}/${model?.id}`) break;
+    if (!acceptedModels.has(touch.model)) break;
     ({ at: refreshedAt, by: refreshedBy } = touch);
     break;
   }
@@ -67,6 +72,37 @@ export function cacheState(
     ttlSeconds,
     refreshedBy: idleSeconds === null ? null : refreshedBy,
   };
+}
+
+/**
+ * Model keys that belong to `model` on the current branch segment: its configured ID plus any
+ * served `responseModel` recorded by its assistant messages (e.g. Copilot `claude-opus-5.5`
+ * served as `claude-opus-5-5`, which Pi 1.10+ records on `cache_warm` usage entries).
+ */
+function acceptedModelKeys(
+  segment: readonly SessionEntry[],
+  model: CacheModel | undefined,
+): Set<string> {
+  const keys = new Set<string>();
+  if (!model) return keys;
+  keys.add(`${model.provider}/${model.id}`);
+  for (const entry of segment) {
+    if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+    const message = entry.message as {
+      provider: string;
+      model: string;
+      responseModel?: string;
+    };
+    if (
+      message.provider === model.provider &&
+      message.model === model.id &&
+      typeof message.responseModel === "string" &&
+      message.responseModel
+    ) {
+      keys.add(`${model.provider}/${message.responseModel}`);
+    }
+  }
+  return keys;
 }
 
 /** When and by which model an entry last read or wrote the prompt cache. */

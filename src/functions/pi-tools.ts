@@ -35,11 +35,18 @@ const EXCLUDED_TOOLS = new Set([
 ]);
 const TEXT_OUTPUT = { type: "string" };
 const MAX_SUMMARY_CHARS = 160;
-const MAX_LISTED_NAME_CHARS = 6000;
 const MAX_CACHED_CATALOGS = 8;
-const MCP_TEXT_NOTE = "Returns the server's text, often JSON: parse it with JSON.parse.";
 
 export type JsonSchema = Record<string, unknown>;
+
+/** A tool namespace from Pi or pi-durable, used for BM25 search and pending-namespace listings. */
+export interface PiToolNamespace {
+  readonly name: string;
+  readonly description?: string;
+  readonly instructions?: string;
+  readonly aliases?: readonly string[];
+  readonly pending?: boolean;
+}
 
 /** The fields of Pi's tool definitions the catalog uses. */
 interface PiToolInfo {
@@ -47,10 +54,18 @@ interface PiToolInfo {
   readonly description?: string;
   readonly parameters?: unknown;
   readonly outputSchema?: unknown;
+  readonly namespace?: PiToolNamespace;
 }
 
-/** A tool's `promptGuidelines`, from Pi's tool loadout. */
+/** A tool's `promptGuidelines`, from Pi's tool loadout or `pi.getAllTools()`. */
 export type ToolGuidelines = (name: string) => readonly string[];
+/** A tool's namespace, from Pi's tool loadout, `pi.getAllTools()`, or pi-durable extensions. */
+export type ToolNamespaceLookup = (name: string) => PiToolNamespace | undefined;
+
+export interface PiToolCatalogOptions {
+  readonly namespaceOf?: ToolNamespaceLookup;
+  readonly pendingNamespaces?: readonly PiToolNamespace[];
+}
 
 const NO_GUIDELINES: ToolGuidelines = () => [];
 
@@ -63,10 +78,16 @@ export interface PiToolBinding {
   readonly declaration: string;
   /** MCP tools wrap the server's result in a `CallToolResult`, which the call unwraps. */
   readonly mcp: boolean;
+  /** Input parameter schema, used by BM25 search over parameter names and descriptions. */
+  readonly parameters?: JsonSchema;
   /** Schema of the structured value the call returns. Without one, the call returns text. */
   readonly outputSchema?: JsonSchema;
   /** The tool's `promptGuidelines`, which Pi leaves out of the system prompt while Pit hides it. */
   readonly guidelines: readonly string[];
+  /** Namespace grouping this tool, such as its MCP server. */
+  readonly namespace?: PiToolNamespace;
+  /** Set when this binding targets a pending namespace whose tools have not registered yet. */
+  readonly pendingNamespace?: string;
 }
 
 export interface PiToolCatalog {
@@ -78,11 +99,10 @@ export interface PiToolCatalog {
   readonly members: readonly string[];
   /** Tools left unbound because an earlier tool maps to the same identifier. */
   readonly collisions: readonly string[];
-}
-
-interface PiToolSearchResult {
-  name: string;
-  summary: string;
+  /** Tool namespaces known to this catalog, including pending ones. */
+  readonly namespaces: readonly PiToolNamespace[];
+  /** Pending namespaces with no callable tools registered yet (currently connecting). */
+  readonly pendingNamespaces: readonly PiToolNamespace[];
 }
 
 const TOOL_INDEX_MEMBERS = [
@@ -110,7 +130,7 @@ function jsonTyped(declaration: string): string {
   return declaration.replace(/\bunknown\b/g, "PitJsonValue");
 }
 
-function firstSentence(text: string): string {
+export function firstSentence(text: string): string {
   const collapsed = text.trim().replace(/\s+/g, " ");
   const end = collapsed.search(/[.!?](\s|$)/);
   const sentence = end < 0 ? collapsed : collapsed.slice(0, end + 1);
@@ -119,7 +139,7 @@ function firstSentence(text: string): string {
     : sentence;
 }
 
-function docComment(text: string, indent: string): string {
+export function docComment(text: string, indent: string): string {
   return text ? `${indent}/** ${text.replaceAll("*/", "*\\/")} */\n` : "";
 }
 
@@ -129,16 +149,22 @@ function isParameterless(schema: unknown): boolean {
   );
 }
 
-function binding(tool: PiToolInfo, method: string, guidelines: readonly string[]): PiToolBinding {
+function binding(
+  tool: PiToolInfo,
+  method: string,
+  guidelines: readonly string[],
+  namespace: PiToolNamespace | undefined,
+): PiToolBinding {
   // MCP tools declare a CallToolResult wrapper; the call returns what it wraps.
   const wrapped = mcpContentSchema(tool.outputSchema);
   const mcp = wrapped !== undefined;
   const output = mcp ? wrapped : tool.outputSchema;
   const structured = isRecord(output) ? (output as JsonSchema) : undefined;
+  const parameters = isRecord(tool.parameters) ? (tool.parameters as JsonSchema) : undefined;
   let declaration = jsonTyped(
     renderToolSignature({
       name: tool.name,
-      inputSchema: (tool.parameters ?? { type: "object" }) as never,
+      inputSchema: (parameters ?? { type: "object" }) as never,
       outputSchema: (structured ?? TEXT_OUTPUT) as never,
     }),
   );
@@ -155,12 +181,14 @@ function binding(tool: PiToolInfo, method: string, guidelines: readonly string[]
     description,
     declaration,
     mcp,
+    ...(parameters ? { parameters } : {}),
     ...(structured ? { outputSchema: structured } : {}),
     guidelines,
+    ...(namespace ? { namespace } : {}),
   };
 }
 
-function toolIndexDefinitions(): NativeFunctionDefinition[] {
+export function toolIndexDefinitions(): NativeFunctionDefinition[] {
   return TOOL_INDEX_MEMBERS.map(([method, declaration, summary, minimum, maximum]) =>
     defineNativeFunction(TOOL_INDEX_NAMESPACE, method, {
       declaration,
@@ -172,7 +200,42 @@ function toolIndexDefinitions(): NativeFunctionDefinition[] {
   );
 }
 
-function buildCatalog(tools: readonly PiToolInfo[], guidelinesOf: ToolGuidelines): PiToolCatalog {
+function collectNamespaces(
+  bindings: ReadonlyMap<string, PiToolBinding>,
+  pending: readonly PiToolNamespace[],
+): { namespaces: PiToolNamespace[]; pendingNamespaces: PiToolNamespace[] } {
+  const namespaces = new Map<string, PiToolNamespace>();
+  for (const entry of bindings.values()) {
+    if (entry.namespace && !namespaces.has(entry.namespace.name)) {
+      namespaces.set(entry.namespace.name, entry.namespace);
+    }
+  }
+  for (const namespace of pending) {
+    namespaces.set(namespace.name, {
+      ...(namespaces.get(namespace.name) ?? namespace),
+      pending: true,
+    });
+  }
+  const all = [...namespaces.values()].sort((left, right) => left.name.localeCompare(right.name));
+  const pendingNamespaces = all.filter((namespace) => {
+    if (namespace.pending !== true) return false;
+    const prefix = `${namespace.name}__`;
+    for (const entry of bindings.values()) {
+      if (entry.namespace?.name === namespace.name || entry.toolName.startsWith(prefix)) {
+        return false;
+      }
+    }
+    return true;
+  });
+  return { namespaces: all, pendingNamespaces };
+}
+
+function buildCatalog(
+  tools: readonly PiToolInfo[],
+  guidelinesOf: ToolGuidelines,
+  namespaceOf: ToolNamespaceLookup,
+  pending: readonly PiToolNamespace[],
+): PiToolCatalog {
   const bindings = new Map<string, PiToolBinding>();
   const collisions: string[] = [];
   for (const tool of tools) {
@@ -181,10 +244,20 @@ function buildCatalog(tools: readonly PiToolInfo[], guidelinesOf: ToolGuidelines
       collisions.push(tool.name);
       continue;
     }
-    bindings.set(method, binding(tool, method, guidelinesOf(tool.name)));
+    const namespace = namespaceOf(tool.name) ?? tool.namespace;
+    bindings.set(method, binding(tool, method, guidelinesOf(tool.name), namespace));
   }
+  const { namespaces, pendingNamespaces } = collectNamespaces(bindings, pending);
   if (bindings.size === 0) {
-    return { bindings, definitions: [], declarations: "", members: [], collisions };
+    return {
+      bindings,
+      definitions: [],
+      declarations: "",
+      members: [],
+      collisions,
+      namespaces,
+      pendingNamespaces,
+    };
   }
   const definitions = [
     ...[...bindings.values()].map((entry) =>
@@ -207,10 +280,12 @@ function buildCatalog(tools: readonly PiToolInfo[], guidelinesOf: ToolGuidelines
     declarations: renderDeclarations(members, true),
     members,
     collisions,
+    namespaces,
+    pendingNamespaces,
   };
 }
 
-function renderDeclarations(members: readonly string[], toolIndex: boolean): string {
+export function renderDeclarations(members: readonly string[], toolIndex: boolean): string {
   const blocks = [
     ...(members.length ? [`  ${PI_TOOLS_NAMESPACE}: {\n${members.join("\n")}\n  };`] : []),
     ...(toolIndex
@@ -220,71 +295,6 @@ function renderDeclarations(members: readonly string[], toolIndex: boolean): str
       : []),
   ];
   return blocks.length ? `\ninterface PitGlobalFunctions {\n${blocks.join("\n")}\n}\n` : "";
-}
-
-const EMPTY_CATALOG: PiToolCatalog = {
-  bindings: new Map(),
-  definitions: [],
-  declarations: "",
-  members: [],
-  collisions: [],
-};
-
-/**
- * Extends a catalog with placeholders for tools that saved functions inject but Pi does not offer
- * now, for example while an MCP server is disconnected. A placeholder type-checks loosely and
- * resolves as unavailable, so the saved function is kept and works again when the tool returns.
- */
-export function withMissingPiTools(
-  catalog: PiToolCatalog | undefined,
-  dependencyIds: Iterable<string>,
-): PiToolCatalog | undefined {
-  const base = catalog ?? EMPTY_CATALOG;
-  const tools = new Set<string>();
-  let toolIndex = false;
-  for (const id of dependencyIds) {
-    const [namespace, method, ...rest] = id.split(".");
-    /* v8 ignore next -- dependency ids under a namespace name one member; others fail validation. */
-    if (!method || rest.length > 0) continue;
-    if (namespace === PI_TOOLS_NAMESPACE && !base.bindings.has(method)) tools.add(method);
-    if (namespace === TOOL_INDEX_NAMESPACE && base.bindings.size === 0) toolIndex = true;
-  }
-  if (tools.size === 0 && !toolIndex) return catalog;
-  const missing = [...tools].sort((left, right) => left.localeCompare(right));
-  const placeholders = missing.map((method) => {
-    const reason = `${PI_TOOLS_NAMESPACE}.${method} is not a tool Pi can call now; the extension or MCP server that provides it may not be loaded`;
-    return {
-      member: `${docComment("Not callable now.", "    ")}    ${method}(args?: { [key: string]: PitJsonValue }): Promise<PitJsonValue>;`,
-      definition: {
-        ...defineNativeFunction(PI_TOOLS_NAMESPACE, method, {
-          declaration: `${method}(args?: { [key: string]: PitJsonValue }): Promise<PitJsonValue>;`,
-          summary: "Not callable now",
-          documentation: reason,
-          minimumArguments: 0,
-          maximumArguments: 1,
-        }),
-        unavailable: reason,
-      },
-    };
-  });
-  const indexPlaceholders = toolIndex
-    ? toolIndexDefinitions().map((definition) =>
-        Object.assign({}, definition, {
-          unavailable: `${definition.id} is unavailable because no other Pi tools are callable now`,
-        }),
-      )
-    : [];
-  const members = [...base.members, ...placeholders.map(({ member }) => member)];
-  return {
-    ...base,
-    definitions: [
-      ...base.definitions,
-      ...placeholders.map(({ definition }) => definition),
-      ...indexPlaceholders,
-    ],
-    declarations: renderDeclarations(members, base.bindings.size > 0 || toolIndex),
-    members,
-  };
 }
 
 /**
@@ -298,24 +308,29 @@ export function createPiToolCatalog(
   tools: readonly PiToolInfo[] | undefined,
   guidelinesOf: ToolGuidelines = NO_GUIDELINES,
   excluded: ReadonlySet<string> = EXCLUDED_TOOLS,
+  options: PiToolCatalogOptions = {},
 ): PiToolCatalog {
   const usable = (tools ?? []).filter((tool) => !excluded.has(tool.name));
-  const fingerprint = JSON.stringify(
+  const namespaceOf = options.namespaceOf;
+  const pending = options.pendingNamespaces ?? [];
+  const fingerprint = JSON.stringify([
     usable.map((tool) => [
       tool.name,
       tool.description,
       tool.parameters,
       tool.outputSchema,
       guidelinesOf(tool.name),
+      namespaceOf?.(tool.name) ?? tool.namespace,
     ]),
-  );
+    pending,
+  ]);
   const cached = catalogCache.get(fingerprint);
   if (cached) {
     catalogCache.delete(fingerprint);
     catalogCache.set(fingerprint, cached);
     return cached;
   }
-  const catalog = buildCatalog(usable, guidelinesOf);
+  const catalog = buildCatalog(usable, guidelinesOf, (name) => namespaceOf?.(name), pending);
   catalogCache.set(fingerprint, catalog);
   /* v8 ignore next 3 -- defensive cache capacity bound. */
   if (catalogCache.size > MAX_CACHED_CATALOGS) {
@@ -326,72 +341,4 @@ export function createPiToolCatalog(
 
 export function isPiToolNamespace(namespace: string): boolean {
   return namespace === PI_TOOLS_NAMESPACE || namespace === TOOL_INDEX_NAMESPACE;
-}
-
-/** Guidance appended to `typescript`'s description while other tools are callable. */
-export function piToolPrompt(catalog: PiToolCatalog): string {
-  if (catalog.bindings.size === 0) return "";
-  const names: string[] = [];
-  let length = 0;
-  for (const method of catalog.bindings.keys()) {
-    if (length + method.length + 2 > MAX_LISTED_NAME_CHARS) break;
-    names.push(method);
-    length += method.length + 2;
-  }
-  const omitted = catalog.bindings.size - names.length;
-  const listed = `${names.join(", ")}${omitted > 0 ? `, … ${omitted} more (find them with toolIndex.search)` : ""}`;
-  const collisions = catalog.collisions.length
-    ? [
-        `Not injectable because their identifiers collide with another tool's: ${catalog.collisions.join(", ")}.`,
-      ]
-    : [];
-  return [
-    "",
-    "",
-    `TOOLS: ${catalog.bindings.size} other Pi tools are injectable from \`${PI_TOOLS_NAMESPACE}\`: ${listed}.`,
-    ...collisions,
-    `Before calling one, inject \`${TOOL_INDEX_NAMESPACE}: { search, describe }\`: search(query) ranks tools by name and description; describe(name) returns its declaration and any usage guidelines. Then call it, for example \`async ({ ${PI_TOOLS_NAMESPACE}: { NAME } }) => NAME({ ... })\`.`,
-    "Calls run through Pi like direct tool calls. A call returns the tool's declared structured value, otherwise its text (MCP text is often JSON: parse it with JSON.parse). A failed call throws.",
-    "When one of these tools covers a service, use it instead of Pit's workspace, gh, http, or shell functions: those act on this machine and the user's own accounts, not on the configured servers.",
-  ].join("\n");
-}
-
-export function searchPiTools(
-  catalog: PiToolCatalog,
-  query: string,
-  limit = 8,
-): PiToolSearchResult[] {
-  const terms = query
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-  const bounded = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 20) : 8;
-  return [...catalog.bindings.values()]
-    .map((entry) => {
-      const name = entry.method.toLowerCase();
-      const description = entry.description.toLowerCase();
-      const score = terms.reduce(
-        (total, term) =>
-          total + (name.includes(term) ? 3 : 0) + (description.includes(term) ? 1 : 0),
-        0,
-      );
-      return { entry, score };
-    })
-    .filter(({ score }) => score > 0)
-    .sort(
-      (left, right) =>
-        right.score - left.score || left.entry.method.localeCompare(right.entry.method),
-    )
-    .slice(0, bounded)
-    .map(({ entry }) => ({ name: entry.method, summary: entry.summary }));
-}
-
-export function describePiTool(catalog: PiToolCatalog, name: string): string | null {
-  const entry = catalog.bindings.get(name) ?? catalog.bindings.get(toCodemodeIdentifier(name));
-  if (!entry) return null;
-  const note = entry.mcp && !entry.outputSchema ? `\n${MCP_TEXT_NOTE}` : "";
-  const guidelines = entry.guidelines.length
-    ? `\n\nGuidelines:\n${entry.guidelines.map((line) => `- ${line}`).join("\n")}`
-    : "";
-  return `${entry.description}${note}${guidelines}\n\n${entry.declaration}`.trim();
 }

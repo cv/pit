@@ -58,13 +58,19 @@ describe("session namespace", () => {
       totalTokens: 1015,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
     };
-    const request = (manager: SessionManager, secondsAgo: number, model = "m") =>
+    const request = (
+      manager: SessionManager,
+      secondsAgo: number,
+      model = "m",
+      responseModel?: string,
+    ) =>
       manager.appendMessage({
         role: "assistant",
         content: [],
         api: "anthropic-messages",
         provider: "p",
         model,
+        ...(responseModel ? { responseModel } : {}),
         usage,
         stopReason: "stop",
         timestamp: Date.now() - secondsAgo * 1000,
@@ -103,6 +109,14 @@ describe("session namespace", () => {
         build: (manager) => {
           request(manager, 400);
           manager.appendUsage("cache_warm", "p", "m", usage);
+        },
+        expected: { state: "warm", idleSeconds: 0, ttlSeconds: 300, refreshedBy: "warming" },
+      },
+      {
+        name: "a cache_warm refresh under a served responseModel keeps the configured model warm",
+        build: (manager) => {
+          request(manager, 400, "m", "m-served");
+          manager.appendUsage("cache_warm", "p", "m-served", usage);
         },
         expected: { state: "warm", idleSeconds: 0, ttlSeconds: 300, refreshedBy: "warming" },
       },
