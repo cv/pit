@@ -4,6 +4,8 @@ Notable changes to Pit are documented here. GitHub release notes remain the auth
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-13
+
 ### Changed
 
 - **Breaking:** Pit supports Pi 1.10.0, the version `package-lock.json` now pins, including `@earendil-works/pi-codemode` 1.10.0, which Pit installs as its own copy, and pi-durable 1.10.0. Update Pi to 1.10.0 with this release. Development uses `@types/node` 26.6.12; Oxfmt stays at 0.79.0 and Oxlint at 1.94.0 while `oxc-project/oxc#30164` remains open (#420).
