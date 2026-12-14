@@ -68,7 +68,6 @@ export interface PiToolCatalogOptions {
 }
 
 const NO_GUIDELINES: ToolGuidelines = () => [];
-const NO_NAMESPACE: ToolNamespaceLookup = () => undefined;
 
 export interface PiToolBinding {
   /** Identifier under `tools`. */
@@ -312,7 +311,7 @@ export function createPiToolCatalog(
   options: PiToolCatalogOptions = {},
 ): PiToolCatalog {
   const usable = (tools ?? []).filter((tool) => !excluded.has(tool.name));
-  const namespaceOf = options.namespaceOf ?? NO_NAMESPACE;
+  const namespaceOf = options.namespaceOf;
   const pending = options.pendingNamespaces ?? [];
   const fingerprint = JSON.stringify([
     usable.map((tool) => [
@@ -321,7 +320,7 @@ export function createPiToolCatalog(
       tool.parameters,
       tool.outputSchema,
       guidelinesOf(tool.name),
-      namespaceOf(tool.name) ?? tool.namespace,
+      namespaceOf?.(tool.name) ?? tool.namespace,
     ]),
     pending,
   ]);
@@ -331,7 +330,7 @@ export function createPiToolCatalog(
     catalogCache.set(fingerprint, cached);
     return cached;
   }
-  const catalog = buildCatalog(usable, guidelinesOf, namespaceOf, pending);
+  const catalog = buildCatalog(usable, guidelinesOf, (name) => namespaceOf?.(name), pending);
   catalogCache.set(fingerprint, catalog);
   /* v8 ignore next 3 -- defensive cache capacity bound. */
   if (catalogCache.size > MAX_CACHED_CATALOGS) {

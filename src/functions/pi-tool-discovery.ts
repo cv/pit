@@ -96,7 +96,7 @@ export function searchPiTools(
   const bounded = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 20) : 8;
   return searchCatalog(discoveryCatalog(catalog), query, bounded).map((tool) => ({
     name: tool.name,
-    summary: catalog.bindings.get(tool.name)?.summary ?? "",
+    summary: (catalog.bindings.get(tool.name) as { summary: string }).summary,
   }));
 }
 

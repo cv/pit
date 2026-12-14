@@ -121,17 +121,22 @@ export async function waitForPendingNamespaces(
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
-  const timeout = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, timeoutMs);
-  });
-  const aborted = signal
-    ? new Promise<void>((resolve) => {
+  const waiters: Promise<unknown>[] = [
+    Promise.allSettled(tracked),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs);
+    }),
+  ];
+  if (signal) {
+    waiters.push(
+      new Promise<void>((resolve) => {
         onAbort = () => resolve();
         signal.addEventListener("abort", onAbort, { once: true });
-      })
-    : undefined;
+      }),
+    );
+  }
   try {
-    await Promise.race([Promise.allSettled(tracked), timeout, ...(aborted ? [aborted] : [])]);
+    await Promise.race(waiters);
   } finally {
     clearTimeout(timer);
     if (signal && onAbort) signal.removeEventListener("abort", onAbort);

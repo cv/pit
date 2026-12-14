@@ -610,6 +610,62 @@ describe("models namespace", () => {
     });
   });
 
+  it("clears totalFromProvider when combining provider-billed and estimated model usages", async () => {
+    const jev = { provider: "typesafe", id: "jev", name: "Jev", input: ["text"] };
+    const base = context();
+    const usages = [
+      {
+        input: 4,
+        output: 1,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 5,
+        cost: {
+          input: 0.001,
+          output: 0.001,
+          cacheRead: 0,
+          cacheWrite: 0,
+          total: 0.002,
+          totalFromProvider: true,
+        },
+      },
+      {
+        input: 6,
+        output: 2,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 8,
+        cost: { input: 0.002, output: 0.002, cacheRead: 0, cacheWrite: 0, total: 0.004 },
+      },
+    ];
+    let index = 0;
+    const ctx = context({
+      modelRegistry: {
+        ...base.modelRegistry,
+        getModelOfType: () => jev,
+        classify: vi.fn(async () => ({
+          provider: "typesafe",
+          model: "jev",
+          answers: { ok: { type: "bool", probability: 1 } },
+          usage: usages[index++],
+          stopReason: "stop",
+          timestamp: index,
+        })),
+      },
+    });
+    const result = await run(
+      `async ({ models: { classify } }) => {
+        const req = { state: {}, questions: { ok: { type: "bool" as const, instructions: "Ok?", criteria: { true: "yes", false: "no" } } } };
+        await classify({ provider: "typesafe", id: "jev" }, req);
+        await classify({ provider: "typesafe", id: "jev" }, req);
+        return true;
+      }`,
+      ctx,
+    );
+    expect(result.usage?.cost.totalFromProvider).toBeUndefined();
+    expect(result.usage?.totalTokens).toBe(13);
+  });
+
   it("ignores unknown internal dispatch", async () => {
     const handler = createModelsHostHandler({
       pi: {} as never,

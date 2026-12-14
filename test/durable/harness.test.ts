@@ -762,6 +762,7 @@ describe("images on pi-durable hosts", () => {
   it("lists connecting namespaces and waits for a pending namespace tool to arrive on pi-durable", async () => {
     const durable = new DurableTestHost({
       extension: createPitDurableExtension({ agentDir }),
+      tools: [ECHO],
       cwd,
       extensions: [
         {
@@ -801,5 +802,40 @@ describe("images on pi-durable hosts", () => {
     expect(results[0]?.isError).toBe(false);
     expect(results[0]?.details.value).toEqual({ pong: 3 });
     expect(sections.pit_tools).toContain("late__ping");
+  });
+
+  it("keeps existing tools and toolIndex working alongside an unconnected pending namespace", async () => {
+    const durable = new DurableTestHost({
+      extension: createPitDurableExtension({ agentDir }),
+      cwd,
+      tools: [ECHO],
+      extensions: [
+        {
+          name: "idle-pending",
+          namespaces: [{ name: "waiting", description: "", pending: true }],
+        },
+        {
+          name: "duplicate-ns",
+          namespace: { name: "waiting", description: "Later declaration is ignored" },
+        },
+      ],
+    });
+    const { results, sections } = await durable.run([
+      { code: `async ({ tools: { echo } }) => echo({ text: "only-echo" })` },
+      {
+        code: `async ({ tools: { echo }, toolIndex: { search } }) => ({
+          echoed: await echo({ text: "hi" }),
+          found: (await search("echo")).map((entry) => entry.name),
+        })`,
+      },
+      { code: `async ({ tools: { other__missing } }) => other__missing()` },
+      {},
+    ]);
+    expect(results[0]?.details.value).toBe("echo: only-echo");
+    expect(results[1]?.details.value).toEqual({ echoed: "echo: hi", found: ["echo"] });
+    expect(results[2]?.isError).toBe(true);
+    expect(sections.pit_tools).toContain("Connecting namespaces");
+    expect(sections.pit_tools).toContain("waiting");
+    expect(sections.pit_tools).not.toContain("Later declaration is ignored");
   });
 });

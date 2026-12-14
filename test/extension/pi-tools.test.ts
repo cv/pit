@@ -947,7 +947,11 @@ describe("BM25 toolIndex discovery and Pi 1.10 pending namespaces", () => {
       aliases: ["docs"],
       description: "Docs server",
     };
-    getPendingNamespaces.mockReturnValue([{ namespace: pendingNamespace, ready }]);
+    const namelessPending = { name: "mcp__bare" };
+    getPendingNamespaces.mockReturnValue([
+      { namespace: pendingNamespace, ready },
+      { namespace: namelessPending, ready: new Promise<void>(() => {}) },
+    ]);
 
     const loadoutChanges = tool.prepareLoadout?.(
       toolLoadout(
@@ -958,7 +962,7 @@ describe("BM25 toolIndex discovery and Pi 1.10 pending namespaces", () => {
       ),
     );
     expect(loadoutChanges?.descriptions?.typescript).toContain(
-      "Connecting namespaces (calling one of their tools waits for them): mcp__docs (Docs server).",
+      "Connecting namespaces (calling one of their tools waits for them): mcp__bare, mcp__docs (Docs server).",
     );
 
     const liveTools: object[] = [];
@@ -972,11 +976,6 @@ describe("BM25 toolIndex discovery and Pi 1.10 pending namespaces", () => {
       enumerable: true,
     });
 
-    const execution = value(
-      `async ({ tools: { mcp__docs__lookup } }) => mcp__docs__lookup({ topic: "hooks" })`,
-      ctx,
-    );
-    // Register the tool and settle the pending namespace while the call is waiting.
     const arrived = {
       name: "mcp__docs__lookup",
       description: "Look up a doc topic.",
@@ -986,36 +985,109 @@ describe("BM25 toolIndex discovery and Pi 1.10 pending namespaces", () => {
         required: ["topic"],
       },
     };
+    // Keep mcp__docs pending until executeTypeScriptTool is actually awaiting ready.
+    const execution = value(
+      `async ({ tools: { mcp__docs__lookup } }) => mcp__docs__lookup({ topic: "hooks" })`,
+      ctx,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 25));
     liveTools.push(arrived);
     getAllTools.mockReturnValue([
       { ...arrived, exposure: "codemode", namespace: pendingNamespace },
     ]);
-    getPendingNamespaces.mockReturnValue([]);
     resolveReady();
 
     expect(await execution).toBe("doc answer");
+
+    // Once a pending namespace's tool is registered, the loadout no longer lists it as connecting.
+    const afterLoadout = tool.prepareLoadout?.(
+      toolLoadout(
+        [
+          { name: "typescript", description: "Run TypeScript.", exposure: "model-only" },
+          { ...arrived, exposure: "codemode", namespace: "mcp__docs" },
+        ],
+        { callable: [{ ...arrived, exposure: "codemode", namespace: "mcp__docs" }] },
+      ),
+    );
+    expect(afterLoadout?.descriptions?.typescript).not.toContain("mcp__docs (Docs server)");
+    expect(afterLoadout?.descriptions?.typescript).toContain("mcp__bare");
   });
 
-  it("reports a pending namespace's connection failure without blocking unrelated calls", async () => {
-    const failed = Promise.reject(new Error("it needs a sign-in (/mcp login docs)"));
+  it("reports pending namespace failures, handles toolIndex waits, and honors cancellation", async () => {
+    const failed = Promise.reject("string rejection");
     failed.catch(() => undefined);
+    const failedError = Promise.reject(new Error("auth expired"));
+    failedError.catch(() => undefined);
     const slow = new Promise<void>(() => {});
     getPendingNamespaces.mockReturnValue([
       { namespace: { name: "mcp__docs", description: "Docs" }, ready: failed },
+      { namespace: { name: "mcp__auth", description: "Auth" }, ready: failedError },
       { namespace: { name: "mcp__slow", description: "Slow" }, ready: slow },
     ]);
+    await expect(
+      run(`async ({ tools: { mcp__auth__check } }) => mcp__auth__check()`, toolContext({}, []).ctx),
+    ).rejects.toThrow(
+      'Tool "tools.mcp__auth__check" is not available: mcp__auth failed to connect: auth expired',
+    );
 
     // A call that does not reach mcp__slow returns immediately without waiting for it.
     expect(await value(`async () => 7`, toolContext({}, []).ctx)).toBe(7);
 
-    // A call that reaches mcp__docs reports why the namespace failed instead of a TS property error.
+    // A call reaching a non-namespaced tool also skips pending namespace waits.
+    const { ctx: goalCtx } = toolContext({
+      goal_complete: { result: { content: text("done") }, isError: false },
+    });
+    expect(
+      await value(
+        `async ({ tools: { goal_complete } }) => goal_complete({ summary: "ok" })`,
+        goalCtx,
+      ),
+    ).toBe("done");
+
+    // Case-insensitive namespace match reports the namespace's failure reason.
     await expect(
       run(
-        `async ({ tools: { mcp__docs__lookup } }) => mcp__docs__lookup()`,
+        `async ({ tools: { MCP__Docs__lookup } }) => MCP__Docs__lookup()`,
         toolContext({}, []).ctx,
       ),
     ).rejects.toThrow(
-      'Tool "tools.mcp__docs__lookup" is not available: mcp__docs failed to connect: it needs a sign-in (/mcp login docs)',
+      'Tool "tools.MCP__Docs__lookup" is not available: mcp__docs failed to connect: string rejection',
     );
+
+    // Waiting for a pending namespace aborts cleanly when cancelled before or during the wait.
+    const alreadyAborted = new AbortController();
+    alreadyAborted.abort();
+    await expect(
+      run(
+        `async ({ tools: { mcp__slow__op } }) => mcp__slow__op()`,
+        toolContext({}, []).ctx,
+        alreadyAborted.signal,
+      ),
+    ).rejects.toThrow("TypeScript execution cancelled");
+
+    const midWait = new AbortController();
+    const pendingRun = run(
+      `async ({ toolIndex: { search } }) => search("slow")`,
+      toolContext({}, []).ctx,
+      midWait.signal,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    midWait.abort();
+    await expect(pendingRun).rejects.toThrow("TypeScript execution cancelled");
+  });
+
+  it("reports a timeout when a pending namespace does not settle within its wait window", async () => {
+    const { pendingNamespaceFailure, waitForPendingNamespaces } =
+      await import("../../src/functions/tool-reach.js");
+    const pending = [{ namespace: { name: "mcp__slow" }, ready: new Promise<void>(() => {}) }];
+    const outcomes = await waitForPendingNamespaces(pending, undefined, 10);
+    expect(outcomes.get("mcp__slow")).toEqual({ status: "timeout" });
+    expect(
+      pendingNamespaceFailure(["other__op", "mcp__slow__op"], pending, outcomes, new Map()),
+    ).toBe(
+      'Tool "tools.mcp__slow__op" is not available: mcp__slow is still connecting after a minute',
+    );
+    expect(pendingNamespaceFailure(["other__op"], pending, outcomes, new Map())).toBeUndefined();
+    expect(await waitForPendingNamespaces([])).toEqual(new Map());
   });
 });

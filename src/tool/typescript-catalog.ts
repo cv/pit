@@ -24,10 +24,8 @@ function buildLivePiToolCatalog(input: {
   ctx: ExtensionToolContext;
   functionState: FunctionState;
 }): PiToolCatalog {
-  const allTools = new Map(
-    (input.pi.getAllTools?.() ?? []).map((entry) => [entry.name, entry] as const),
-  );
-  const pending = (input.pi.getPendingNamespaces?.() ?? []).map(({ namespace }) => namespace);
+  const allTools = new Map(input.pi.getAllTools().map((entry) => [entry.name, entry] as const));
+  const pending = input.pi.getPendingNamespaces().map(({ namespace }) => namespace);
   return createPiToolCatalog(
     input.ctx.tools,
     (name) =>
@@ -54,7 +52,7 @@ export async function resolveExecutionCatalog(
   },
   source: string,
 ): Promise<PiToolCatalog> {
-  const pending = request.pi.getPendingNamespaces?.() ?? [];
+  const pending = request.pi.getPendingNamespaces();
   const reach =
     pending.length > 0
       ? piToolReach(source, [
@@ -99,11 +97,11 @@ export function prepareTypeScriptLoadout(
   functionState.toolGuidelines = guidelines;
   const catalog = createPiToolCatalog(
     loadout.callable,
-    (name) => guidelines.get(name) ?? [],
+    (name) => guidelines.get(name) as readonly string[],
     undefined,
     {
       namespaceOf: (name) => loadout.getNamespace(name),
-      pendingNamespaces: (pi.getPendingNamespaces?.() ?? []).map(({ namespace }) => namespace),
+      pendingNamespaces: pi.getPendingNamespaces().map(({ namespace }) => namespace),
     },
   );
   functionState.toolCatalog = catalog;
@@ -129,7 +127,7 @@ export function createPiToolCalls(
 /** Records spend of model requests made by a `typescript` call that later failed. */
 export function logFailedModelUsage(pi: ExtensionAPI, records: readonly ModelUsageRecord[]): void {
   for (const record of records) {
-    pi.appendUsage?.({
+    pi.appendUsage({
       kind: `pit:${record.kind}`,
       provider: record.provider,
       model: record.model,

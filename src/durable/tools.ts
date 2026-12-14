@@ -31,30 +31,27 @@ export const ORCHESTRATORS: ReadonlySet<string> = new Set([
  * declaration of a namespace name wins across extension.namespace, extension.namespaces, and
  * tool.namespace, and a tool's own namespace overrides its extension's.
  */
-function collectDurableNamespaces(
-  extensions: readonly Extension[],
-  callable: readonly ToolRegistration[],
-): { byTool: ReadonlyMap<string, PiToolNamespace>; pending: PiToolNamespace[] } {
+function collectDurableNamespaces(extensions: readonly Extension[]): {
+  byTool: ReadonlyMap<string, PiToolNamespace>;
+  pending: PiToolNamespace[];
+} {
   const declared = new Map<string, PiToolNamespace>();
-  const register = (namespace: PiToolNamespace | undefined) => {
-    if (namespace && !declared.has(namespace.name)) declared.set(namespace.name, namespace);
+  const register = (namespace: PiToolNamespace | undefined): PiToolNamespace | undefined => {
+    if (!namespace) return undefined;
+    const existing = declared.get(namespace.name);
+    if (existing) return existing;
+    declared.set(namespace.name, namespace);
+    return namespace;
   };
   const toolNamespace = new Map<string, PiToolNamespace>();
   for (const extension of extensions) {
-    register(extension.namespace);
+    const extNamespace = register(extension.namespace);
     for (const namespace of extension.namespaces ?? []) register(namespace);
     for (const tool of extension.tools ?? []) {
-      register(tool.namespace);
-      const effective = tool.namespace ?? extension.namespace;
+      const effective = register(tool.namespace) ?? extNamespace;
       if (effective && !toolNamespace.has(tool.name)) {
-        toolNamespace.set(tool.name, declared.get(effective.name) ?? effective);
+        toolNamespace.set(tool.name, effective);
       }
-    }
-  }
-  for (const tool of callable) {
-    register(tool.namespace);
-    if (tool.namespace && !toolNamespace.has(tool.name)) {
-      toolNamespace.set(tool.name, declared.get(tool.namespace.name) ?? tool.namespace);
     }
   }
   const pending = [...declared.values()].filter((namespace) => namespace.pending === true);
@@ -69,7 +66,7 @@ function collectDurableNamespaces(
 export function createDurableToolCatalog(
   agent: Pick<Agent, "callable" | "extensions">,
 ): PiToolCatalog {
-  const { byTool, pending } = collectDurableNamespaces(agent.extensions, agent.callable);
+  const { byTool, pending } = collectDurableNamespaces(agent.extensions);
   return createPiToolCatalog(
     agent.callable.map((tool) => ({
       name: tool.name,
@@ -91,7 +88,7 @@ export function createDurableToolCatalog(
 const MAX_LISTED_TOOLS = 40;
 
 function formatConnectingNamespace(namespace: PiToolNamespace): string {
-  const description = namespace.description?.trim().replace(/\s+/g, " ");
+  const description = (namespace.description ?? "").trim().replace(/\s+/g, " ");
   return description ? `${namespace.name} (${description})` : namespace.name;
 }
 
