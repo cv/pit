@@ -712,4 +712,94 @@ describe("images on pi-durable hosts", () => {
     expect(results[0]?.text).toContain("\nImage: snap\nReturned by snap");
     expect(sentImages(requests)).toEqual([{ data: "aGk=", mimeType: "image/png" }]);
   });
+
+  it("exposes model label and rank and searches tool namespaces on pi-durable", async () => {
+    const durable = new DurableTestHost({
+      extension: createPitDurableExtension({ agentDir }),
+      cwd,
+      model: { label: "preset", rank: 10 },
+      extensions: [
+        {
+          name: "docs-ext",
+          namespace: {
+            name: "docs",
+            description: "Documentation search server",
+            instructions: "Pass exact product slugs.",
+          },
+          tools: [
+            {
+              name: "docs__find",
+              description: "Find pages.",
+              parameters: {
+                type: "object",
+                properties: { slug: { type: "string", description: "Product identifier" } },
+                required: ["slug"],
+              },
+              execute: async () => ({ output: [{ type: "text", text: "found" }] }),
+            },
+          ],
+        },
+      ],
+    });
+    const { results } = await durable.run([
+      {
+        code: `async ({ models: { current, list }, toolIndex: { search, describe } }) => ({
+          current: await current(),
+          byLabel: (await list({ query: "preset" })).models.map((m) => m.id),
+          byNamespace: (await search("documentation product")).map((t) => t.name),
+          described: await describe("DOCS__Find"),
+        })`,
+      },
+    ]);
+    expect(results[0]?.details.value).toEqual({
+      current: expect.objectContaining({ id: "faux-model", label: "preset", rank: 10 }),
+      byLabel: ["faux-model"],
+      byNamespace: ["docs__find"],
+      described: expect.stringContaining("Namespace (docs):\nPass exact product slugs."),
+    });
+  });
+
+  it("lists connecting namespaces and waits for a pending namespace tool to arrive on pi-durable", async () => {
+    const durable = new DurableTestHost({
+      extension: createPitDurableExtension({ agentDir }),
+      cwd,
+      extensions: [
+        {
+          name: "late-mcp",
+          namespaces: [{ name: "late", description: "Slow server", pending: true }],
+        },
+      ],
+    });
+    const conversation = await durable.root();
+    const runPromise = durable.run(
+      [{ code: `async ({ tools: { late__ping } }) => late__ping({ n: 2 })` }],
+      conversation,
+    );
+    // Publish the namespace's tool shortly after the call starts, as a connecting MCP server does.
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    durable.install({
+      name: "late-mcp",
+      namespace: { name: "late", description: "Slow server" },
+      tools: [
+        {
+          name: "late__ping",
+          description: "Pings the late server.",
+          parameters: { type: "object", properties: { n: { type: "number" } }, required: ["n"] },
+          structuredOutputSchema: {
+            type: "object",
+            properties: { pong: { type: "number" } },
+            required: ["pong"],
+          },
+          execute: async (args: any) => ({
+            output: [{ type: "text", text: "pong" }],
+            structuredOutput: { pong: args.n + 1 },
+          }),
+        },
+      ],
+    });
+    const { results, sections } = await runPromise;
+    expect(results[0]?.isError).toBe(false);
+    expect(results[0]?.details.value).toEqual({ pong: 3 });
+    expect(sections.pit_tools).toContain("late__ping");
+  });
 });

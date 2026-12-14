@@ -65,6 +65,8 @@ export let execMock: Mock<
 export let setActiveTools: ReturnType<typeof vi.fn>;
 export let getAllTools: ReturnType<typeof vi.fn>;
 export let getActiveTools: ReturnType<typeof vi.fn>;
+export let getPendingNamespaces: ReturnType<typeof vi.fn>;
+export let appendUsage: ReturnType<typeof vi.fn>;
 export let functionsCommand: { handler: (args: string, ctx: any) => Promise<void> };
 let sessionName: string | undefined;
 let slashCommands: any[] = [];
@@ -235,6 +237,8 @@ export async function setupHarness(): Promise<void> {
   setActiveTools = vi.fn();
   getAllTools = vi.fn(() => []);
   getActiveTools = vi.fn((): string[] => []);
+  getPendingNamespaces = vi.fn(() => []);
+  appendUsage = vi.fn();
   const pi = {
     registerTool: vi.fn((registered: RegisteredTool) => {
       tool = registered;
@@ -289,6 +293,8 @@ export async function setupHarness(): Promise<void> {
     setActiveTools,
     getAllTools,
     getActiveTools,
+    getPendingNamespaces,
+    appendUsage,
     // Mocks give only the fields a test needs; Pi's result always says whether it stopped the command.
     exec: async (...args: any[]) => ({
       killed: false,

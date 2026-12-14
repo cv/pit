@@ -5,6 +5,7 @@ import type { ToolLoadout } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  beforeAgentStart,
   cleanupHarness,
   context,
   cwd,
@@ -311,5 +312,23 @@ describe("allowed tool exceptions", () => {
       "goal_blocked",
       "goal_wait",
     ]);
+  });
+
+  it("drops the codemode prompt section while Pit hides codemode, and keeps it when allowed", async () => {
+    await configure({});
+    await sessionStart({}, context());
+    const hiddenSections: Record<string, string> = {
+      codemode: "Namespaces of tools scripts can call",
+    };
+    beforeAgentStart({ systemPrompt: "Base", systemPromptOptions: { sections: hiddenSections } });
+    expect(hiddenSections.codemode).toBeUndefined();
+
+    await configure({ allowedTools: ["codemode"] });
+    await sessionStart({}, context());
+    const allowedSections: Record<string, string> = {
+      codemode: "Namespaces of tools scripts can call",
+    };
+    beforeAgentStart({ systemPrompt: "Base", systemPromptOptions: { sections: allowedSections } });
+    expect(allowedSections.codemode).toBe("Namespaces of tools scripts can call");
   });
 });

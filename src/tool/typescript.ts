@@ -12,12 +12,13 @@ import { ExecutionProgressController } from "../execution/progress.js";
 import { ExecutionTimingRecorder } from "../execution/timings.js";
 import type { ExecutionProgressSnapshot, ShellProgressEvent } from "../execution/types.js";
 import type { FunctionActivity } from "../functions/core.js";
-import { createPiToolCatalog, type PiToolCatalog } from "../functions/pi-tools.js";
+import type { PiToolCatalog } from "../functions/pi-tools.js";
 import type { PreparedSavedFunctionExecution, SavedFunctionService } from "../functions/service.js";
 import type { FunctionState, FunctionStateCommit } from "../functions/state.js";
-import { pitLoadout, type PitToolSelection } from "../functions/tool-loadout.js";
+import type { PitToolSelection } from "../functions/tool-loadout.js";
 import { piToolReach } from "../functions/tool-reach.js";
 import { createHostDispatcher } from "../host/dispatcher.js";
+import { combineModelUsage, type ModelUsageRecord } from "../host/handlers/model-requests.js";
 import type { PiToolCallServices } from "../host/handlers/pi-tools.js";
 import { renderTypeScriptToolCall } from "../renderers/typescript-tool-call.js";
 import { renderTypeScriptToolResult } from "../renderers/typescript-tool.js";
@@ -46,6 +47,12 @@ import { withRecoveredSource } from "./raw-call-recovery.js";
 import { appliedEditDetails, buildToolResult } from "./result.js";
 import { formatTypeScriptSource } from "./source-formatter.js";
 import { applySourceOptions, PIT_SOURCE_GRAMMAR } from "./source-options.js";
+import {
+  createPiToolCalls,
+  logFailedModelUsage,
+  prepareTypeScriptLoadout,
+  resolveExecutionCatalog,
+} from "./typescript-catalog.js";
 
 interface TypeScriptToolServices {
   contextEdits: ContextEditQueue;
@@ -122,6 +129,8 @@ interface SandboxValueExecution {
   toolCalls: PiToolCallServices | undefined;
   /** This program's completed calls, kept if it fails. */
   completedCalls: CompletedCallJournal;
+  /** Records usage of `models.classify` and `models.generateImages` calls. */
+  onModelUsage: (record: ModelUsageRecord) => void;
 }
 
 async function executeSandboxValue({
@@ -136,6 +145,7 @@ async function executeSandboxValue({
   toolCatalog,
   toolCalls,
   completedCalls,
+  onModelUsage,
 }: SandboxValueExecution): Promise<unknown> {
   if (request.params.saveOnly) {
     return { savedFunction: preparedFunction.name, executed: false };
@@ -157,6 +167,7 @@ async function executeSandboxValue({
     contextEdits: request.contextEdits,
     completedCalls,
     recoverableCalls: request.recoverableCalls,
+    onModelUsage,
   });
   const options = {
     timings,
@@ -217,31 +228,18 @@ async function executeTypeScriptTool(request: TypeScriptToolExecution) {
   const completedCalls = new CompletedCallJournal();
   const functionActivity: FunctionActivity[] = [];
   const promotionSuggestions: string[] = [];
+  const modelUsages: ModelUsageRecord[] = [];
   const timings = new ExecutionTimingRecorder();
   const executionProgress = createExecutionProgress(request.update, functionActivity, timings);
 
   const images = createImageCollector(request.ctx);
-  // Only the tools Pi lets this call use; rebuilt per call, so a changed tool set never leaks.
-  const catalog = createPiToolCatalog(
-    request.ctx.tools,
-    (name) => request.functionState.toolGuidelines?.get(name) ?? [],
-  );
-  // Saving and committing check saved functions against the tools this call can use.
-  request.functionState.toolCatalog = catalog;
   let terminate = false;
-  const toolCalls: PiToolCallServices | undefined =
-    catalog.bindings.size > 0
-      ? {
-          ctx: request.ctx,
-          catalog,
-          onTerminate: () => {
-            terminate = true;
-          },
-          attachImage: (image, source) => images.attachBlock(image, source),
-        }
-      : undefined;
   try {
     const source = await formatTypeScriptSource(request.params.code);
+    const catalog = await resolveExecutionCatalog(request, source);
+    const toolCalls = createPiToolCalls(request.ctx, catalog, images, () => {
+      terminate = true;
+    });
     const input = resolveToolInput(source, request.params.params);
     timings.enter("preparation");
     const preparedFunction = request.savedFunctionService.prepare({
@@ -263,6 +261,7 @@ async function executeTypeScriptTool(request: TypeScriptToolExecution) {
       images,
       toolCatalog: catalog,
       toolCalls,
+      onModelUsage: (record) => modelUsages.push(record),
     });
     timings.enter("commit");
     await request.savedFunctionService.commit(preparedFunction, request.ctx, functionActivity);
@@ -282,6 +281,7 @@ async function executeTypeScriptTool(request: TypeScriptToolExecution) {
       promotionSuggestions,
       executionProgress,
     });
+    const usage = combineModelUsage(modelUsages.map((record) => record.usage));
     return {
       ...result,
       content: [...result.content, ...attached.map(({ image }) => image)],
@@ -290,11 +290,15 @@ async function executeTypeScriptTool(request: TypeScriptToolExecution) {
         timings: timings.finish(),
         ...appliedEditDetails(completedCalls),
       },
+      // Usage of the program's own `models.classify` / `models.generateImages` calls; nested tool
+      // calls report theirs through Pi's session.
+      ...(usage ? { usage } : {}),
       // A nested tool asked to end the turn, for example pi-goal's goal_complete, and the
       // program that called it succeeded.
       ...(terminate ? { terminate: true } : {}),
     };
   } catch (error) {
+    logFailedModelUsage(request.pi, modelUsages);
     recordToolFailure(request, error, {
       completedCalls,
       functionActivity,
@@ -360,16 +364,11 @@ export function registerTypeScriptTool(services: TypeScriptToolServices): void {
     // Pit orchestrates the other tools and must not be callable from them, for example from
     // codemode scripts, which would also hide its declaration in codemode's `only` mode.
     exposure: "model-only",
-    prepareLoadout: (loadout) => {
-      // Pi reruns this whenever tools register, so the session catalog follows MCP connections.
-      const guidelines = new Map(
-        loadout.callable.map(({ name }) => [name, loadout.getPromptGuidelines(name)] as const),
-      );
-      functionState.toolGuidelines = guidelines;
-      const catalog = createPiToolCatalog(loadout.callable, (name) => guidelines.get(name) ?? []);
-      functionState.toolCatalog = catalog;
-      return pitLoadout(loadout, services.toolSelection, catalog);
-    },
+    prepareLoadout: (loadout) =>
+      prepareTypeScriptLoadout(
+        { pi, functionState, toolSelection: services.toolSelection },
+        loadout,
+      ),
     // Pi's MCP extension waits for the servers a program's tools belong to before it runs.
     reachesTools: (input) =>
       piToolReach(input.code, [functionState.user, functionState.project, functionState.session]),

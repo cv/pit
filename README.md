@@ -36,7 +36,7 @@ Want to see what that looks like over time? [I Wasn't Trying to Build an App](do
 
 ## Install and update
 
-Pit needs Node 22.19 or newer. It supports the Pi version it pins in `package-lock.json`, currently Pi 1.8.0; other Pi versions are not supported.
+Pit needs Node 22.19 or newer. It supports the Pi version it pins in `package-lock.json`, currently Pi 1.10.0; other Pi versions are not supported.
 
 Install the latest version:
 

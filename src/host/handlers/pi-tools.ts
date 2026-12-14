@@ -1,12 +1,11 @@
 import type { AgentToolResult, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { Value } from "typebox/value";
 
+import { describePiTool, searchPiTools } from "../../functions/pi-tool-discovery.js";
 import {
-  describePiTool,
   type JsonSchema,
   type PiToolBinding,
   type PiToolCatalog,
-  searchPiTools,
   TOOL_INDEX_NAMESPACE,
 } from "../../functions/pi-tools.js";
 import { stringValue as string } from "../../shared/argument-values.js";

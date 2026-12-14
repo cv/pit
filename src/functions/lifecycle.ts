@@ -19,7 +19,12 @@ import { reconcileFunctionState, resetFunctionUsage, stateFunctionEnvironment } 
 import { resolveFunctionPaths } from "./storage/paths.js";
 import { loadPitProjectConfig, loadProjectFunctions } from "./storage/project.js";
 import { loadUserFunctions, userFunctionDirectory, userFunctionPath } from "./storage/user.js";
-import { activatePitTools, compileToolPatterns, type PitToolSelection } from "./tool-loadout.js";
+import {
+  activatePitTools,
+  compileToolPatterns,
+  isToolAllowed,
+  type PitToolSelection,
+} from "./tool-loadout.js";
 
 interface FunctionManagerRegistration {
   pi: ExtensionAPI;
@@ -237,6 +242,12 @@ function applyPromptAdditions(
     })) {
       if (content === undefined) delete options.sections[name];
       else options.sections[name] = content;
+    }
+    // Pi 1.9+ writes a `codemode` section whenever `codemode` is active. Pit keeps `codemode`
+    // active (so MCP discovery stays enabled) while hiding its declaration unless `allowedTools`
+    // permits it; drop that section so the model is not told about a hidden tool.
+    if (!isToolAllowed(state.selection, "codemode")) {
+      delete options.sections.codemode;
     }
     return plan.message ? { message: plan.message } : undefined;
   }

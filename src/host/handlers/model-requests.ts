@@ -17,6 +17,37 @@ type ImagesResult = Awaited<ReturnType<Registry["generateImages"]>>;
 type ClassifierContext = Parameters<Registry["classify"]>[1];
 type ModelType = "classifier" | "image";
 
+export type ModelUsage = NonNullable<ClassifierResult["usage"]>;
+
+export interface ModelUsageRecord {
+  kind: ModelType;
+  provider: string;
+  model: string;
+  usage: ModelUsage;
+}
+
+/** Sums token and cost totals across model calls made during one `typescript` execution. */
+export function combineModelUsage(usages: readonly ModelUsage[]): ModelUsage | undefined {
+  if (usages.length === 0) return undefined;
+  return usages.reduce((total, next) => ({
+    input: total.input + next.input,
+    output: total.output + next.output,
+    cacheRead: total.cacheRead + next.cacheRead,
+    cacheWrite: total.cacheWrite + next.cacheWrite,
+    totalTokens: total.totalTokens + next.totalTokens,
+    cost: {
+      input: total.cost.input + next.cost.input,
+      output: total.cost.output + next.cost.output,
+      cacheRead: total.cost.cacheRead + next.cost.cacheRead,
+      cacheWrite: total.cost.cacheWrite + next.cost.cacheWrite,
+      total: total.cost.total + next.cost.total,
+      ...(total.cost.totalFromProvider === true && next.cost.totalFromProvider === true
+        ? { totalFromProvider: true }
+        : {}),
+    },
+  }));
+}
+
 const MODEL_TYPES = new Set<string>(["classifier", "image"]);
 const QUESTION_TYPES = new Set(["choice", "score", "bool"]);
 const MAX_INPUT_IMAGES = 8;
@@ -191,7 +222,11 @@ async function writeImages(cwd: string, outputDir: unknown, result: ImagesResult
 export function createModelRequests({
   ctx,
   loadImage,
-}: Pick<PiControlServices, "ctx"> & { loadImage: ImageCollector["load"] }) {
+  onUsage,
+}: Pick<PiControlServices, "ctx"> & {
+  loadImage: ImageCollector["load"];
+  onUsage?: (record: ModelUsageRecord) => void;
+}) {
   const registry = ctx.modelRegistry;
   const slot = limiter(MAX_CONCURRENT_REQUESTS);
   const loadImages = (value: unknown, signal: AbortSignal) =>
@@ -228,6 +263,14 @@ export function createModelRequests({
           : { images: await loadImages(request.images, signal) }),
       };
       const result = await slot(() => registry.classify(model, context, { signal, ...options }));
+      if (result.usage) {
+        onUsage?.({
+          kind: "classifier",
+          provider: result.provider,
+          model: result.model,
+          usage: result.usage,
+        });
+      }
       return { ...outcome(result), answers: result.answers };
     },
 
@@ -243,6 +286,14 @@ export function createModelRequests({
           { signal },
         ),
       );
+      if (result.usage) {
+        onUsage?.({
+          kind: "image",
+          provider: result.provider,
+          model: result.model,
+          usage: result.usage,
+        });
+      }
       return {
         ...outcome(result),
         images: await writeImages(ctx.cwd, request.outputDir, result),

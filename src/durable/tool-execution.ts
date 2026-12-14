@@ -11,7 +11,9 @@ import { ExecutionProgressController } from "../execution/progress.js";
 import { ExecutionTimingRecorder } from "../execution/timings.js";
 import type { ShellProgressEvent } from "../execution/types.js";
 import type { FunctionActivity } from "../functions/core.js";
+import { withPendingPiTools } from "../functions/pi-tool-placeholders.js";
 import type { PreparedSavedFunctionExecution } from "../functions/preparation.js";
+import { piToolReach } from "../functions/tool-reach.js";
 import { createNativeHostDispatcher, describeContext } from "../host/native-dispatcher.js";
 import { ExecutionDeadline } from "../sandbox/deadline.js";
 import type { FunctionExecutor } from "../sandbox/executor.js";
@@ -306,10 +308,18 @@ export async function runDurableProgram(call: DurableCall) {
   // Context edits and notes wait here, as on Pi, until the program succeeds.
   const staging = new StagedContextChanges();
   // Only the tools this call may run; rebuilt per call, so a changed tool set never leaks.
-  const catalog = createDurableToolCatalog(agent.callable);
-  functionState.toolCatalog = catalog;
+  const baseCatalog = createDurableToolCatalog(agent);
+  functionState.toolCatalog = baseCatalog;
   try {
     const source = await formatTypeScriptSource(params.code);
+    const catalog =
+      baseCatalog.pendingNamespaces.length > 0
+        ? withPendingPiTools(
+            baseCatalog,
+            piToolReach(source, [functionState.user, functionState.project, functionState.session]),
+          )
+        : baseCatalog;
+    functionState.toolCatalog = catalog;
     const programInput = resolveToolInput(source, params.params);
     timings.enter("preparation");
     const prepared = savedFunctionService.prepare({

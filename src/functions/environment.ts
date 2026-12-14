@@ -1,7 +1,8 @@
 import { createLayeredFunctionRegistry, type FunctionDefinition } from "./definitions.js";
 import { getFunctionDependencies } from "./dependencies.js";
 import type { FunctionLayer, LayeredFunctionRegistry } from "./layered-registry.js";
-import { isPiToolNamespace, type PiToolCatalog, withMissingPiTools } from "./pi-tools.js";
+import { withMissingPiTools } from "./pi-tool-placeholders.js";
+import { isPiToolNamespace, type PiToolCatalog } from "./pi-tools.js";
 
 export interface FunctionDefinitionReference {
   id: string;

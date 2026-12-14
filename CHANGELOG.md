@@ -4,6 +4,19 @@ Notable changes to Pit are documented here. GitHub release notes remain the auth
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** Pit supports Pi 1.10.0, the version `package-lock.json` now pins, including `@earendil-works/pi-codemode` 1.10.0, which Pit installs as its own copy, and pi-durable 1.10.0. Update Pi to 1.10.0 with this release. Development uses `@types/node` 26.6.12; Oxfmt stays at 0.79.0 and Oxlint at 1.94.0 while `oxc-project/oxc#30164` remains open (#420).
+- `toolIndex.search` now uses `@earendil-works/pi-codemode`'s BM25 ranker (`searchCatalog`) over tool names, descriptions, parameter schemas (following local `$ref`s), and namespace descriptions/instructions; `toolIndex.describe` resolves tool names regardless of case or punctuation (`findToolNamed`) and includes namespace instructions when present.
+- Added Pi 1.10.0 pending namespace support on both Pi (`pi.getPendingNamespaces()`) and pi-durable (`ToolNamespace.pending`, `Extension.namespaces`, `executeTool(..., { namespace })`, and `NestedToolExecutionResult.structured`): connecting namespaces are listed in the tool prompt, Pit waits for reached pending namespaces before type-checking on Pi (or through `executeTool({ namespace })` on pi-durable), and connection failures report their reason.
+- `models.classify` and `models.generateImages` now report combined token and cost usage on `typescript`'s tool result (`usage`), and log spend through `pi.appendUsage()` when a program fails after making model requests.
+- `models.current` and `models.list` now expose Pi 1.9.0's optional `label` and `rank` fields, and `models.list({ query })` matches `label`.
+
+### Fixed
+
+- Suppressed Pi 1.9+'s `<codemode>` system prompt section when Pit hides the `codemode` tool declaration, keeping it only when `allowedTools` permits `codemode`.
+- Updated `session.info()` / `session.outline()` cache state detection so `cache_warm` usage entries recorded under a provider's served `responseModel` (such as Copilot `claude-opus-5-5` for configured `claude-opus-5.5`, fixed in Pi 1.10.0) still recognize the cache as warm.
+
 ## [0.39.6] - 2026-12-06
 
 ### Changed

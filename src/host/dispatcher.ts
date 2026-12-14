@@ -4,6 +4,7 @@ import type { ContextEditQueue } from "../context/queue.js";
 import type { RecoverableCallStore } from "../execution/completed-calls.js";
 import type { HostCallHandler } from "../sandbox/dispatcher.js";
 import { createCommandsHostHandler } from "./handlers/commands.js";
+import type { ModelUsageRecord } from "./handlers/model-requests.js";
 import { createModelsHostHandler } from "./handlers/models.js";
 import { callPiTool, type PiToolCallServices } from "./handlers/pi-tools.js";
 import { createRuntimeHostHandler } from "./handlers/runtime.js";
@@ -21,11 +22,14 @@ interface HostServices extends NativeHostServices {
   contextEdits?: ContextEditQueue;
   /** Journals of recent failed programs, read by `runtime.completedCalls`. */
   recoverableCalls?: RecoverableCallStore;
+  /** Records usage of `models.classify` and `models.generateImages` calls made by the program. */
+  onModelUsage?: (record: ModelUsageRecord) => void;
 }
 
 /** Dispatches a program's host calls on Pi: its session, commands, models, runtime, and tools. */
 export function createHostDispatcher(services: HostServices): HostCallHandler {
-  const { pi, ctx, images, toolCalls, toolCallId, contextEdits, recoverableCalls } = services;
+  const { pi, ctx, images, toolCalls, toolCallId, contextEdits, recoverableCalls, onModelUsage } =
+    services;
   return createNativeHostDispatcher(services, {
     session: createSessionHostHandler({
       pi,
@@ -34,7 +38,12 @@ export function createHostDispatcher(services: HostServices): HostCallHandler {
       ...(contextEdits ? { contextEdits } : {}),
     }),
     commands: createCommandsHostHandler({ pi }),
-    models: createModelsHostHandler({ pi, ctx, loadImage: images.load }),
+    models: createModelsHostHandler({
+      pi,
+      ctx,
+      loadImage: images.load,
+      ...(onModelUsage ? { onUsage: onModelUsage } : {}),
+    }),
     runtime: createRuntimeHostHandler({
       pi,
       ctx,

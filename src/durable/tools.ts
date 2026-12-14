@@ -1,10 +1,15 @@
-import type { ToolExecutionApi, ToolRegistration } from "@earendil-works/pi-durable";
+import type {
+  Agent,
+  Extension,
+  ToolExecutionApi,
+  ToolRegistration,
+} from "@earendil-works/pi-durable";
 
+import { describePiTool, searchPiTools } from "../functions/pi-tool-discovery.js";
 import {
   createPiToolCatalog,
-  describePiTool,
   type PiToolCatalog,
-  searchPiTools,
+  type PiToolNamespace,
   TOOL_INDEX_NAMESPACE,
 } from "../functions/pi-tools.js";
 import type { HostToolCall } from "../host/native-dispatcher.js";
@@ -22,13 +27,51 @@ export const ORCHESTRATORS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Mirrors pi-durable's namespace resolution without runtime-importing pi-durable: first
+ * declaration of a namespace name wins across extension.namespace, extension.namespaces, and
+ * tool.namespace, and a tool's own namespace overrides its extension's.
+ */
+function collectDurableNamespaces(
+  extensions: readonly Extension[],
+  callable: readonly ToolRegistration[],
+): { byTool: ReadonlyMap<string, PiToolNamespace>; pending: PiToolNamespace[] } {
+  const declared = new Map<string, PiToolNamespace>();
+  const register = (namespace: PiToolNamespace | undefined) => {
+    if (namespace && !declared.has(namespace.name)) declared.set(namespace.name, namespace);
+  };
+  const toolNamespace = new Map<string, PiToolNamespace>();
+  for (const extension of extensions) {
+    register(extension.namespace);
+    for (const namespace of extension.namespaces ?? []) register(namespace);
+    for (const tool of extension.tools ?? []) {
+      register(tool.namespace);
+      const effective = tool.namespace ?? extension.namespace;
+      if (effective && !toolNamespace.has(tool.name)) {
+        toolNamespace.set(tool.name, declared.get(effective.name) ?? effective);
+      }
+    }
+  }
+  for (const tool of callable) {
+    register(tool.namespace);
+    if (tool.namespace && !toolNamespace.has(tool.name)) {
+      toolNamespace.set(tool.name, declared.get(tool.namespace.name) ?? tool.namespace);
+    }
+  }
+  const pending = [...declared.values()].filter((namespace) => namespace.pending === true);
+  return { byTool: toolNamespace, pending };
+}
+
+/**
  * The host tools a call may run through `tools.*`: the agent's tools other callers may use, except
  * orchestrators and, as on Pi, the file and shell tools that Pit's `workspace` and `shell` globals
  * supersede, so programs get one way to read a file or run a command.
  */
-export function createDurableToolCatalog(callable: readonly ToolRegistration[]): PiToolCatalog {
+export function createDurableToolCatalog(
+  agent: Pick<Agent, "callable" | "extensions">,
+): PiToolCatalog {
+  const { byTool, pending } = collectDurableNamespaces(agent.extensions, agent.callable);
   return createPiToolCatalog(
-    callable.map((tool) => ({
+    agent.callable.map((tool) => ({
       name: tool.name,
       description: tool.description,
       parameters: tool.parameters,
@@ -36,22 +79,44 @@ export function createDurableToolCatalog(callable: readonly ToolRegistration[]):
         ? {}
         : { outputSchema: tool.structuredOutputSchema }),
     })),
+    undefined,
+    undefined,
+    {
+      namespaceOf: (name) => byTool.get(name),
+      pendingNamespaces: pending,
+    },
   );
 }
 
 const MAX_LISTED_TOOLS = 40;
 
+function formatConnectingNamespace(namespace: PiToolNamespace): string {
+  const description = namespace.description?.trim().replace(/\s+/g, " ");
+  return description ? `${namespace.name} (${description})` : namespace.name;
+}
+
 /** Tells the model which host tools `tools.*` reaches, as Pi's tool description does. */
 export function durableToolsPrompt(catalog: PiToolCatalog): string | undefined {
   const names = [...catalog.bindings.keys()];
-  if (names.length === 0) return undefined;
+  const pending = catalog.pendingNamespaces;
+  if (names.length === 0 && pending.length === 0) return undefined;
   const listed = names.slice(0, MAX_LISTED_TOOLS).join(", ");
   const more =
     names.length > MAX_LISTED_TOOLS
       ? `, … ${names.length - MAX_LISTED_TOOLS} more (find them with toolIndex.search)`
       : "";
+  const connecting = pending.length
+    ? [
+        `Connecting namespaces (calling \`tools.<namespace>__<tool>\` waits for them): ${pending.map(formatConnectingNamespace).join(", ")}.`,
+      ]
+    : [];
+  const intro =
+    names.length > 0
+      ? `The host's other tools are injectable from \`tools\`: ${listed}${more}.`
+      : "The host has connecting tool namespaces; call their tools from `tools` once you know their names.";
   return [
-    `The host's other tools are injectable from \`tools\`: ${listed}${more}.`,
+    intro,
+    ...connecting,
     "Before calling one, inject `toolIndex: { search, describe }`: describe(name) returns its declaration. Then call it, for example `async ({ tools: { NAME } }) => NAME({ ... })`.",
     "Calls run through the host like direct tool calls, in the host's environment. A call returns the tool's declared structured value, otherwise its text. A failed call throws.",
   ].join("\n");
@@ -113,11 +178,18 @@ export async function callDurableTool(
   }
   const input = args[0] ?? {};
   if (!isRecord(input)) throw new Error(`${namespace}.${method} expects an arguments object`);
-  const result = await services.api.executeTool(
-    entry.toolName,
-    input as Parameters<ToolExecutionApi["executeTool"]>[1],
-    services.context,
-  );
+  const result = entry.pendingNamespace
+    ? await services.api.executeTool(
+        entry.toolName,
+        input as Parameters<ToolExecutionApi["executeTool"]>[1],
+        services.context,
+        { namespace: entry.pendingNamespace },
+      )
+    : await services.api.executeTool(
+        entry.toolName,
+        input as Parameters<ToolExecutionApi["executeTool"]>[1],
+        services.context,
+      );
   if (result.isError) {
     const text =
       textOf(result.structuredOutput) ||
@@ -137,5 +209,6 @@ export async function callDurableTool(
   for (const image of imagesOf(result.structuredOutput)) {
     services.images.attachBlock(image, entry.toolName);
   }
-  return entry.outputSchema ? result.structuredOutput : textOf(result.structuredOutput);
+  const isStructured = result.structured === true || entry.outputSchema !== undefined;
+  return isStructured ? result.structuredOutput : textOf(result.structuredOutput);
 }

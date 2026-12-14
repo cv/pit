@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createModelsHostHandler } from "../../src/host/handlers/models.js";
 import {
+  appendUsage,
   cleanupHarness,
   context,
   cwd,
@@ -469,6 +470,143 @@ describe("models namespace", () => {
       );
       expect(isAbsolute(temporary.images[0].file)).toBe(true);
       expect(temporary.images[0].file).toContain("pit-images-");
+    });
+  });
+
+  it("exposes model label and rank and matches label in models.list queries", async () => {
+    const preset = { ...available, id: "qwen3.8", name: "Qwen3.8", label: "preset", rank: 1 };
+    const cached = {
+      ...available,
+      id: "qwen3.8-cache",
+      name: "Qwen3.8",
+      label: "hf cache",
+      rank: 5,
+    };
+    setConfiguredModels([preset, cached]);
+    const ctx = context({ model: preset });
+    expect(
+      await value(
+        `async ({ models: { current, list } }) => ({
+          current: await current(),
+          byLabel: (await list({ query: "hf cache" })).models,
+        })`,
+        ctx,
+      ),
+    ).toEqual({
+      current: expect.objectContaining({ id: "qwen3.8", label: "preset", rank: 1 }),
+      byLabel: [expect.objectContaining({ id: "qwen3.8-cache", label: "hf cache", rank: 5 })],
+    });
+  });
+
+  it("reports combined classifier and image usage on success and logs spend via appendUsage on failure", async () => {
+    const jev = { provider: "typesafe", id: "jev", name: "Jev", input: ["text"] };
+    const painter = {
+      provider: "openrouter",
+      id: "painter",
+      name: "Painter",
+      input: ["text"],
+      output: ["image"],
+    };
+    const base = context();
+    const classifyUsage = {
+      input: 10,
+      output: 2,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 12,
+      cost: {
+        input: 0.001,
+        output: 0.001,
+        cacheRead: 0,
+        cacheWrite: 0,
+        total: 0.002,
+        totalFromProvider: true,
+      },
+    };
+    const imageUsage = {
+      input: 5,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 6,
+      cost: {
+        input: 0.01,
+        output: 0.02,
+        cacheRead: 0,
+        cacheWrite: 0,
+        total: 0.03,
+        totalFromProvider: true,
+      },
+    };
+    const makeCtx = () =>
+      context({
+        modelRegistry: {
+          ...base.modelRegistry,
+          getModelOfType: (type: string) => (type === "classifier" ? jev : painter),
+          classify: vi.fn(async () => ({
+            provider: "typesafe",
+            model: "jev",
+            answers: { ok: { type: "bool", probability: 1 } },
+            usage: classifyUsage,
+            stopReason: "stop",
+            timestamp: 1,
+          })),
+          generateImages: vi.fn(async () => ({
+            provider: "openrouter",
+            model: "painter",
+            output: [{ type: "image", data: png().toString("base64"), mimeType: "image/png" }],
+            usage: imageUsage,
+            stopReason: "stop",
+            timestamp: 2,
+          })),
+        },
+      });
+
+    const succeeded = await run(
+      `async ({ models: { classify, generateImages } }) => {
+        await classify({ provider: "typesafe", id: "jev" }, {
+          state: {},
+          questions: { ok: { type: "bool", instructions: "Ok?", criteria: { true: "yes", false: "no" } } },
+        });
+        await generateImages({ provider: "openrouter", id: "painter" }, { prompt: "a fox" });
+        return true;
+      }`,
+      makeCtx(),
+    );
+    expect(succeeded.usage).toEqual({
+      input: 15,
+      output: 3,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 18,
+      cost: {
+        input: 0.011,
+        output: 0.021,
+        cacheRead: 0,
+        cacheWrite: 0,
+        total: 0.032,
+        totalFromProvider: true,
+      },
+    });
+    expect(appendUsage).not.toHaveBeenCalled();
+
+    await expect(
+      run(
+        `async ({ models: { classify } }) => {
+          await classify({ provider: "typesafe", id: "jev" }, {
+            state: {},
+            questions: { ok: { type: "bool", instructions: "Ok?", criteria: { true: "yes", false: "no" } } },
+          });
+          throw new Error("boom after classify");
+        }`,
+        makeCtx(),
+      ),
+    ).rejects.toThrow("boom after classify");
+    expect(appendUsage).toHaveBeenCalledExactlyOnceWith({
+      kind: "pit:classifier",
+      provider: "typesafe",
+      model: "jev",
+      usage: classifyUsage,
     });
   });
 
