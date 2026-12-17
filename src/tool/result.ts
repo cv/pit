@@ -3,9 +3,6 @@
  * receives, its notices, and the details the renderer and context edits read.
  */
 import { randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 import type { CompletedCallJournal } from "../execution/completed-calls.js";
 import type { ExecutionProgressController } from "../execution/progress.js";
@@ -16,23 +13,11 @@ import { getSavedFunctionCallSignature } from "../functions/source.js";
 import type { FunctionState } from "../functions/state.js";
 import { LIMITS } from "../shared/bounds.js";
 import { fitValue } from "../shared/json-budget.js";
+import { spillArchivePath, writeSpillArchive } from "../shared/spill-archive.js";
 import type { ImageAttachmentInfo } from "../workspace/view-image.js";
 
 const truncationNotice = (file?: string) =>
   `\n[Result truncated to fit the output budget; omissions are marked "… N omitted …".${file ? ` Full result: ${file}` : ""}]`;
-
-/**
- * Writes a truncated result's complete value to a new private temporary file, so a later call can
- * read the parts the model did not receive. Returns undefined when the file cannot be written.
- */
-async function spillResult(path: string, value: unknown): Promise<string | undefined> {
-  try {
-    await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx", mode: 0o600 });
-    return path;
-  } catch {
-    return undefined;
-  }
-}
 
 const MAX_SAVED_FUNCTION_CATALOG_BYTES = 1200;
 
@@ -75,6 +60,8 @@ export async function buildToolResult(input: {
   value: unknown;
   /** The working directory returned read paths are relative to. */
   cwd: string;
+  sessionFile?: string | undefined;
+  sessionId?: string | undefined;
   namedFunction?: string;
   projectFunction: boolean;
   saveOnly: boolean;
@@ -107,13 +94,22 @@ export async function buildToolResult(input: {
     input.imageMetadata.map(({ file, note }) => `\nImage: ${file}\n${note}`).join("") +
     input.imageOmissions.map((omission) => `\n${omission}`).join("");
   // The spill path is chosen first so the notice that names it fits in the reserved budget.
-  const spillPath = join(tmpdir(), `pit-result-${randomUUID()}.json`);
+  const spillPath = spillArchivePath({
+    sessionFile: input.sessionFile,
+    sessionId: input.sessionId,
+    fileName: `pit-result-${randomUUID()}.json`,
+    requireExistingSessionFile: true,
+  });
   const reserved = truncationNotice(spillPath) + notices + attachmentText;
   const output = fitValue(input.value, {
     maxBytes: LIMITS.result.maxBytes - Buffer.byteLength(reserved),
     maxLines: LIMITS.result.maxLines - (reserved.split("\n").length - 1),
   });
-  const resultFile = output.truncated ? await spillResult(spillPath, input.value) : undefined;
+  const resultFile = output.truncated
+    ? await writeSpillArchive(spillPath, input.value, {
+        createDir: Boolean(input.sessionFile && spillPath.includes("pit-spills")),
+      })
+    : undefined;
   const skillFiles = returnedSkillFiles(output.value, input.cwd, input.functionState.skills);
   return {
     content: [

@@ -1,5 +1,6 @@
 import type { ExtensionContext, SessionBoundaryDraft } from "@earendil-works/pi-coding-agent";
 
+import { paybackMultiplier } from "./economics.js";
 import { formatTokens } from "./planning.js";
 import { NOTICE_TYPE } from "./view.js";
 
@@ -47,8 +48,8 @@ function thresholds(contextWindow: number): Threshold[] {
   ];
 }
 
-function noticeText(details: NoticeDetails): string {
-  return `[Pit] Context is ${details.percent}% full (~${formatTokens(details.tokens)} of ${formatTokens(details.contextWindow)} tokens), and every request resends it. Use session.outline() to pick absorbed tool results and applied edit calls (entries with edits) to elide and finished turns to summarize, together in one call, and keep task state in session.setNote(). An edit pays back after about 15 × its estimatedReprefillTokens ÷ estimatedTokensFreed later requests.`;
+function noticeText(details: NoticeDetails, multiplier: number): string {
+  return `[Pit] Context is ${details.percent}% full (~${formatTokens(details.tokens)} of ${formatTokens(details.contextWindow)} tokens), and every request resends it. Use session.outline() to pick absorbed tool results and applied edit calls (entries with edits) to elide and finished turns to summarize, together in one call, and keep task state in session.setNote(). An edit pays back after about ${multiplier} × its estimatedReprefillTokens ÷ estimatedTokensFreed later requests.`;
 }
 
 /** The highest threshold, in tokens, among notices still visible on the active branch. */
@@ -85,7 +86,7 @@ export function pressureNotice(ctx: ExtensionContext): SessionBoundaryDraft[] {
     {
       type: "custom_message",
       customType: NOTICE_TYPE,
-      content: noticeText(details),
+      content: noticeText(details, paybackMultiplier(ctx.model?.cost)),
       display: true,
       details,
     },
