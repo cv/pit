@@ -6,6 +6,8 @@ import type {
   TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
 
+import { planAutoAgedResults } from "./auto-age.js";
+import { cacheState } from "./cache-state.js";
 import { imitatedCallBoundary } from "./imitated-calls.js";
 import { registerNoteRecovery, staleNoteGroups } from "./notes.js";
 import { NOTICE_LEVELS, pressureNotice } from "./notices.js";
@@ -184,6 +186,19 @@ export function registerContextBoundary(pi: ExtensionAPI, queue: ContextEditQueu
     ) {
       entries.push(...pressureNotice(ctx));
     }
+    if (process.env.PIT_AUTO_AGE_RESULTS !== "0" && event.outcome === "completed") {
+      const branch = ctx.sessionManager.getBranch();
+      const targeted = new Set<string>([
+        ...queue.pending().keys(),
+        ...entries.flatMap((entry) => (entry.type === "context_edit" ? [entry.targetId] : [])),
+      ]);
+      const autoAged = planAutoAgedResults(buildContextView(ctx.sessionManager), branch, {
+        boundary: "turn_end",
+        cache: cacheState(branch, ctx.model),
+        protectedIds: targeted,
+      });
+      entries.push(...autoAged.drafts);
+    }
     // Boundary handlers chain: keep the entries earlier handlers proposed.
     // A reply that wrote an elided-call record instead of a call ran nothing: say so (#409).
     const imitated = imitatedCallBoundary(event, ctx);
@@ -197,6 +212,18 @@ export function registerContextBoundary(pi: ExtensionAPI, queue: ContextEditQueu
   // The next request after the run follows the user's reply, often after the cache expired.
   pi.on("agent_before_settle", (event, ctx) => {
     const entries = deferredBoundaryEntries(ctx, queue);
+    if (process.env.PIT_AUTO_AGE_RESULTS !== "0") {
+      const branch = ctx.sessionManager.getBranch();
+      const targeted = new Set<string>(
+        entries.flatMap((entry) => (entry.type === "context_edit" ? [entry.targetId] : [])),
+      );
+      const autoAged = planAutoAgedResults(buildContextView(ctx.sessionManager), branch, {
+        boundary: "run_end",
+        cache: cacheState(branch, ctx.model),
+        protectedIds: targeted,
+      });
+      entries.push(...autoAged.drafts);
+    }
     return entries.length === 0 ? undefined : { entries: [...event.entries, ...entries] };
   });
 }

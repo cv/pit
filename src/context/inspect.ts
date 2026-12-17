@@ -2,6 +2,7 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
 import { clipText } from "../shared/bounds.js";
 import { sanitizeTerminalText } from "../shared/text-sanitization.js";
+import { findPlanAnchor } from "./anchors.js";
 import type { CacheState } from "./cache-state.js";
 import { argumentTokens } from "./edits.js";
 import { staleNoteGroups } from "./notes.js";
@@ -122,6 +123,8 @@ interface OutlineEntry {
    * arguments is redundant, and elide's stub keeps the files and revisions.
    */
   edits?: number;
+  /** Active plan anchor: the highest-thinking tool-calling turn since the last user prompt. */
+  planAnchor?: true;
   reprefillTokens: number;
   state: ContextState;
   editable: boolean;
@@ -149,12 +152,13 @@ interface OutlinePage {
   view: ContextView;
   input: OutlineInput;
   superseded: ReadonlySet<string>;
+  planAnchorId: string | undefined;
 }
 
 function outlineEntry(
   item: ContextItem,
   reprefillTokens: number,
-  { view, input, superseded }: OutlinePage,
+  { view, input, superseded, planAnchorId }: OutlinePage,
 ): OutlineEntry {
   const pending = input.pending?.get(item.id);
   const calls = item.role === "assistant" && item.toolCallIds.length > 0;
@@ -168,6 +172,7 @@ function outlineEntry(
     tokens: item.tokens,
     ...(calls ? { argumentTokens: argumentTokens(item.messages[0] as AssistantMessage) } : {}),
     ...(edits ? { edits: edits.count } : {}),
+    ...(planAnchorId === item.id ? { planAnchor: true as const } : {}),
     reprefillTokens,
     state: item.state,
     editable: item.protectedReason === undefined,
@@ -195,6 +200,7 @@ export function outlineContext(view: ContextView, input: OutlineInput): Outline 
   const superseded = new Set(
     staleNoteGroups(view).flatMap((group) => group.items.map((item) => item.id)),
   );
+  const planAnchorId = findPlanAnchor(view)?.id;
   let suffix = 0;
   for (let index = view.items.length - 1; index >= 0; index--) {
     suffix += (view.items[index] as ContextItem).tokens;
@@ -214,7 +220,7 @@ export function outlineContext(view: ContextView, input: OutlineInput): Outline 
     cacheMode: input.basis.mode,
     cache: input.cache,
     entries: page.map(({ item, index }) =>
-      outlineEntry(item, reprefill[index] as number, { view, input, superseded }),
+      outlineEntry(item, reprefill[index] as number, { view, input, superseded, planAnchorId }),
     ),
     ...(last && candidates.length > page.length ? { nextAfter: last.item.id } : {}),
     omitted: candidates.length - page.length,
