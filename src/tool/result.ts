@@ -61,6 +61,7 @@ export async function buildToolResult(input: {
   /** The working directory returned read paths are relative to. */
   cwd: string;
   session?: { getSessionFile(): string | undefined; getSessionId(): string } | undefined;
+  extraNotices?: string[];
   namedFunction?: string;
   projectFunction: boolean;
   saveOnly: boolean;
@@ -86,8 +87,12 @@ export async function buildToolResult(input: {
   const catalog = savedFunctionCatalogNotice(input.functionState.session);
   const catalogNotice = catalog === input.functionState.announcedSessionCatalog ? "" : catalog;
   input.functionState.announcedSessionCatalog = catalog;
+  const extraNotice = (input.extraNotices ?? []).map((note) => `\n${note}`).join("");
   const notices =
-    savedNotice + promotionSuggestionNotice(input.promotionSuggestions) + catalogNotice;
+    savedNotice +
+    promotionSuggestionNotice(input.promotionSuggestions) +
+    catalogNotice +
+    extraNotice;
   // The result gets the budget the notices leave, so the complete text stays within Pi's limit.
   const attachmentText =
     input.imageMetadata.map(({ file, note }) => `\nImage: ${file}\n${note}`).join("") +

@@ -66,4 +66,22 @@ export const modelsFunctions = [
     minimumArguments: 2,
     maximumArguments: 2,
   }),
+  defineNativeFunction("models", "reduceLog", {
+    summary: "Reduce a diagnostic log with byte-for-byte quote verification",
+    declaration: `reduceLog(
+  text: string,
+  options?: {
+    command?: string;
+    isError?: boolean;
+    model?: { provider: string; id: string };
+    minBytes?: number;
+    maxChars?: number;
+    maxTokens?: number;
+  },
+): Promise<PitReduceLogResult>;`,
+    documentation:
+      "models.reduceLog(text, options?) extracts verbatim-verified failure/summary quotes from a noisy build/test log using a model, falling back deterministically if any quote fails byte-for-byte verification or secrets are detected",
+    minimumArguments: 1,
+    maximumArguments: 2,
+  }),
 ] as const;

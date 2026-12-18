@@ -9,6 +9,8 @@ type PitProcessOptions = {
   maxBytes?: number;
   maxLines?: number;
   truncate?: "head" | "tail";
+  /** Yield a long-running command to a session-tracked background job after this many ms (10–300000). */
+  yieldAfterMs?: number;
 };
 
 type PitProcessResult = {
@@ -16,6 +18,10 @@ type PitProcessResult = {
   stderr: string;
   code: number;
   truncated: boolean;
+  /** True when the command yielded to background after options.yieldAfterMs. */
+  yielded?: boolean;
+  /** Session background job ID when yielded is true. */
+  jobId?: number;
 };
 
 type PitNpmTestOptions = PitProcessOptions & {
@@ -332,6 +338,8 @@ type PitContextOutlineEntry = {
   argumentTokens?: number;
   /** Assistant entries: file edits their calls applied; elide's stub keeps files and revisions. */
   edits?: number;
+  /** Active plan anchor: the highest-thinking tool-calling turn since the last user prompt. */
+  planAnchor?: true;
   reprefillTokens: number;
   state: PitContextState;
   editable: boolean;
@@ -400,4 +408,60 @@ type PitContextNotes = {
   supersededTokens: number;
   budgetTokens: number;
   maxNotes: number;
+};
+
+type PitSessionEconomics = {
+  model: string | null;
+  cacheMode: PitContextCacheMode;
+  cache: PitContextCacheState;
+  observedCache: {
+    cold: boolean;
+    providerKeepsPastTtl: boolean;
+    idleMs: number | null;
+    lastCacheHitRatio: number | null;
+  };
+  priced: boolean;
+  paybackMultiplier: number;
+  carryUsd: number;
+  stats: {
+    requests: number;
+    medianOutputTokens: number;
+    medianToolResultTokens: number;
+    meanToolResultChars: number;
+    inspectEntryCalls: number;
+  };
+  planAnchor?: { id: string; thinkingChars: number; toolCallIds: string[] };
+  openFailures: Array<{ entryId: string; toolName: string; key: string; excerpt: string }>;
+  recentPasses: Array<{ entryId: string; toolName: string; key: string }>;
+  /** Maximum edited-file size in chars worth keeping inline on compaction; null if unbounded. */
+  fileKeepMaxChars: number | null;
+};
+
+type PitReduceLogResult = {
+  verified: boolean;
+  text: string;
+  sourceSha256: string;
+  sourceBytes: number;
+  reducedBytes: number;
+  fallbackReason?: string;
+  attempts: number;
+  latencyMs: number;
+  evidence?: Array<{
+    kind: "fatal" | "failure" | "warning" | "target" | "summary";
+    line: number;
+    quote: string;
+  }>;
+  usage?: { input?: number; output?: number; totalTokens?: number; costTotal?: number };
+};
+
+type PitBackgroundJob = {
+  jobId: number;
+  command: string;
+  cwd: string;
+  startedAt: number;
+  status: "running" | "completed" | "missing";
+  exitCode?: number | null;
+  elapsedMs?: number;
+  output?: string;
+  delivered?: boolean;
 };

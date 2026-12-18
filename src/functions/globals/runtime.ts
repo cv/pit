@@ -23,4 +23,15 @@ export const runtimeFunctions = [
     minimumArguments: 1,
     maximumArguments: 2,
   }),
+  defineNativeFunction("runtime", "jobs", {
+    summary: "List session background jobs",
+    declaration: `jobs(options?: { drainNotices?: boolean }): Promise<{
+  jobs: PitBackgroundJob[];
+  notices: string[];
+}>;`,
+    documentation:
+      "runtime.jobs({ drainNotices? }) lists commands yielded to background via options.yieldAfterMs and optionally drains undelivered completion or crash-recovery notices",
+    minimumArguments: 0,
+    maximumArguments: 1,
+  }),
 ] as const;

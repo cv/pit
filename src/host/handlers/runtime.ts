@@ -1,4 +1,5 @@
 import type { RecoverableCallStore } from "../../execution/completed-calls.js";
+import type { BackgroundJobManager } from "../../process/background-jobs.js";
 import { boundedIntegerValue, recordValue, stringValue } from "../../shared/argument-values.js";
 import type { PiControlServices } from "./services.js";
 
@@ -7,7 +8,11 @@ type RuntimeHostHandler = (method: string, args: unknown[]) => unknown | Promise
 export function createRuntimeHostHandler({
   ctx,
   recoverableCalls,
-}: PiControlServices & { recoverableCalls?: RecoverableCallStore }): RuntimeHostHandler {
+  backgroundJobs,
+}: PiControlServices & {
+  recoverableCalls?: RecoverableCallStore;
+  backgroundJobs?: BackgroundJobManager;
+}): RuntimeHostHandler {
   return (method, args) => {
     if (method === "status") {
       return {
@@ -29,6 +34,17 @@ export function createRuntimeHostHandler({
       /* v8 ignore next -- the TypeScript tool always provides the store. */
       if (!recoverableCalls) throw new Error("Recoverable calls are unavailable");
       return recoverableCalls.read(toolCallId, sequence);
+    }
+    if (method === "jobs") {
+      const options = args[0] === undefined ? {} : recordValue(args[0], "options");
+      const drainNotices = options.drainNotices ?? false;
+      if (typeof drainNotices !== "boolean") {
+        throw new Error("options.drainNotices must be a boolean");
+      }
+      return {
+        jobs: backgroundJobs ? backgroundJobs.list() : [],
+        notices: drainNotices && backgroundJobs ? backgroundJobs.drainCompletedNotices() : [],
+      };
     }
   };
 }

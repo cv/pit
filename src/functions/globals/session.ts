@@ -103,4 +103,15 @@ export const sessionFunctions = [
     minimumArguments: 1,
     maximumArguments: 1,
   }),
+  defineNativeFunction("session", "economics", {
+    summary: "Inspect model-priced context economics and anchors",
+    declaration: `economics(options?: {
+  remainingRequests?: number;
+  retouchProbability?: number;
+}): Promise<PitSessionEconomics>;`,
+    documentation:
+      "session.economics(options?) returns model-priced prompt-cache payback, observed cold-cache state, carry USD, active plan anchor, open failure ledger, and verbatim file-keep threshold",
+    minimumArguments: 0,
+    maximumArguments: 1,
+  }),
 ] as const;

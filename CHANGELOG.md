@@ -4,6 +4,15 @@ Notable changes to Pit are documented here. GitHub release notes remain the auth
 
 ## [Unreleased]
 
+## [0.41.1] - 2026-12-17
+
+### Added
+
+- **`session.economics(options?)`**: first-class global exposing model-priced prompt-cache payback multiplier, observed cold-cache state, carry USD, session run stats, active `planAnchor`, open failure ledger, recent passing checks, and closed-form `fileKeepMaxChars` threshold.
+- **`models.reduceLog(text, options?)`**: first-class global running zero-trust byte-for-byte verified diagnostic log reduction through Pi's model registry with spend tracking, secret detection, thinking-safe `maxTokens`, and deterministic fallback.
+- **Background-yielding shell commands and `runtime.jobs(options?)`**: added `options.yieldAfterMs` to `shell.execFile` and `shell.exec` (returning `{ yielded: true, jobId }` when a command exceeds the threshold), session-scoped background job restoration across `session_start` / `session_tree`, automatic completion notice delivery on subsequent tool results, and `runtime.jobs({ drainNotices? })` for direct inspection.
+- Added `planAnchor?: true` to `PitContextOutlineEntry` in the generated global contract (`src/generated/global-contract.d.ts`).
+
 ## [0.41.0] - 2026-12-17
 
 ### Added

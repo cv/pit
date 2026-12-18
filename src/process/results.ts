@@ -4,7 +4,14 @@ import { CLOSED, shapeGuard } from "../shared/shape-guard.js";
 import { sanitizeTerminalText } from "../shared/text-sanitization.js";
 
 const ProcessResultSchema = Type.Object(
-  { stdout: Type.String(), stderr: Type.String(), code: Type.Number(), truncated: Type.Boolean() },
+  {
+    stdout: Type.String(),
+    stderr: Type.String(),
+    code: Type.Number(),
+    truncated: Type.Boolean(),
+    yielded: Type.Optional(Type.Boolean()),
+    jobId: Type.Optional(Type.Number()),
+  },
   CLOSED,
 );
 
@@ -36,6 +43,8 @@ export function parseProcessResult(value: unknown): DisplayProcessResult | undef
     stderr: sanitizeProcessText(value.stderr),
     code: value.code,
     truncated: value.truncated,
+    ...(value.yielded === undefined ? {} : { yielded: value.yielded }),
+    ...(value.jobId === undefined ? {} : { jobId: value.jobId }),
   };
 }
 
