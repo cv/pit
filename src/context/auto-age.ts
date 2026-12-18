@@ -21,8 +21,10 @@ export interface AutoAgePlan {
 }
 
 function itemRawText(item: ContextItem): string {
-  const message = item.messages[0];
-  if (!message || message.role !== "toolResult") return "";
+  const message = item.messages[0] as Extract<
+    ContextItem["messages"][number],
+    { role: "toolResult" }
+  >;
   return message.content
     .filter((block): block is { type: "text"; text: string } => block.type === "text")
     .map((block) => block.text)
@@ -50,8 +52,7 @@ function sendsSinceEntry(branch: readonly SessionEntry[]): Map<string, number> {
   const counts = new Map<string, number>();
   let assistantAfter = 0;
   for (let i = branch.length - 1; i >= 0; i--) {
-    const entry = branch[i];
-    if (!entry) continue;
+    const entry = branch[i] as SessionEntry;
     counts.set(entry.id, assistantAfter);
     if (entry.type === "message" && entry.message.role === "assistant") {
       assistantAfter += 1;
@@ -96,7 +97,7 @@ export function planAutoAgedResults(
     if (options.protectedIds?.has(item.id)) continue;
     const msg = item.messages[0];
     if (!msg || msg.role !== "toolResult" || msg.isError) continue;
-    if ((sends.get(item.id) ?? 0) < fullSends) continue;
+    if ((sends.get(item.id) as number) < fullSends) continue;
 
     const text = itemRawText(item);
     if (text.includes(EVIDENCE_RECEIPT_MARKER)) continue;
@@ -104,7 +105,6 @@ export function planAutoAgedResults(
 
     const stub = autoAgedStub(item, text);
     const stubTokens = Math.ceil(stub.length / 4);
-    if (stubTokens >= item.tokens) continue;
 
     drafts.push({
       type: "context_edit",

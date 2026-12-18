@@ -60,26 +60,26 @@ export function modelPrices(cost: ModelCostConfig | undefined): TokenPrices {
  */
 export function paybackMultiplier(cost: ModelCostConfig | undefined): number {
   const { incrementalWriteReadRatio } = modelPrices(cost);
-  if (incrementalWriteReadRatio === null) return DEFAULT_PAYBACK_MULTIPLIER;
-  return Math.max(1, Math.round(incrementalWriteReadRatio));
+  return incrementalWriteReadRatio === null
+    ? DEFAULT_PAYBACK_MULTIPLIER
+    : Math.max(1, Math.round(incrementalWriteReadRatio));
 }
 
-interface UsageLike {
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
+interface UsageSample {
+  readonly timestamp: number;
+  readonly prefix: number;
+  readonly output: number;
+  readonly cacheRead: number;
+  readonly modelKey: string;
 }
 
-function assistantUsage(
-  entry: SessionEntry,
-): { timestamp: number; usage: UsageLike; modelKey: string } | undefined {
+function assistantUsage(entry: SessionEntry): UsageSample | undefined {
   if (entry.type !== "message" || entry.message.role !== "assistant") return undefined;
   const msg = entry.message as {
     timestamp?: number;
     provider?: string;
     model?: string;
-    usage?: Partial<UsageLike>;
+    usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
   };
   const u = msg.usage;
   if (
@@ -93,23 +93,57 @@ function assistantUsage(
   const prefix = u.input + u.cacheRead + u.cacheWrite;
   if (prefix <= 0) return undefined;
   return {
-    timestamp: typeof msg.timestamp === "number" ? msg.timestamp : 0,
-    usage: {
-      input: u.input,
-      output: typeof u.output === "number" ? u.output : 0,
-      cacheRead: u.cacheRead,
-      cacheWrite: u.cacheWrite,
-    },
-    modelKey: `${msg.provider ?? ""}/${msg.model ?? ""}`,
+    timestamp: msg.timestamp as number,
+    prefix,
+    output: u.output as number,
+    cacheRead: u.cacheRead,
+    modelKey: `${msg.provider}/${msg.model}`,
   };
+}
+
+interface CacheTracker {
+  prevPrefix: number;
+  prevRequestAt: number;
+  lastToolEndAt: number;
+  providerKeepsPastTtl: boolean;
+  lastCacheHitRatio: number | null;
+}
+
+function stepCacheTracker(
+  tracker: CacheTracker,
+  entry: SessionEntry,
+  ttlMs: number,
+  modelKey?: string,
+): void {
+  if (entry.type === "compaction" || entry.type === "branch_summary") {
+    tracker.prevPrefix = 0;
+    tracker.prevRequestAt = 0;
+    tracker.lastToolEndAt = 0;
+    return;
+  }
+  if (entry.type === "message" && entry.message.role === "toolResult") {
+    const ts = entry.message.timestamp;
+    if (tracker.prevRequestAt > 0 && ts > tracker.lastToolEndAt) tracker.lastToolEndAt = ts;
+    return;
+  }
+  const sample = assistantUsage(entry);
+  if (!sample || (modelKey && sample.modelKey !== modelKey)) return;
+  const pauseMs =
+    tracker.prevRequestAt > 0
+      ? Math.max(tracker.lastToolEndAt, sample.timestamp) - tracker.prevRequestAt
+      : 0;
+  if (tracker.prevPrefix > 0 && pauseMs > ttlMs && sample.cacheRead >= tracker.prevPrefix * 0.5) {
+    tracker.providerKeepsPastTtl = true;
+  }
+  tracker.lastCacheHitRatio = tracker.prevPrefix > 0 ? sample.cacheRead / tracker.prevPrefix : null;
+  tracker.prevPrefix = sample.prefix;
+  tracker.prevRequestAt = sample.timestamp;
+  tracker.lastToolEndAt = sample.timestamp;
 }
 
 /**
  * Observes whether the prompt cache is likely cold directly from branch usage telemetry,
  * even when a model omits `promptCache` TTL metadata in `models.json`.
- *
- * A provider that keeps cache warm across >TTL pauses (observed via `cacheRead >= prevPrefix / 2`)
- * is not prematurely treated as cold.
  */
 export function observedCacheCold(
   branch: readonly SessionEntry[],
@@ -122,45 +156,30 @@ export function observedCacheCold(
 } {
   const now = options.now ?? Date.now();
   const ttlMs = options.ttlMs ?? DEFAULT_OBSERVED_CACHE_TTL_MS;
-  let prevPrefix = 0;
-  let prevRequestAt = 0;
-  let lastToolEndAt = 0;
-  let providerKeepsPastTtl = false;
-  let lastCacheHitRatio: number | null = null;
+  const tracker: CacheTracker = {
+    prevPrefix: 0,
+    prevRequestAt: 0,
+    lastToolEndAt: 0,
+    providerKeepsPastTtl: false,
+    lastCacheHitRatio: null,
+  };
+  for (const entry of branch) stepCacheTracker(tracker, entry, ttlMs, options.modelKey);
 
-  for (const entry of branch) {
-    if (entry.type === "compaction" || entry.type === "branch_summary") {
-      prevPrefix = 0;
-      prevRequestAt = 0;
-      lastToolEndAt = 0;
-      continue;
-    }
-    if (entry.type === "message" && entry.message.role === "toolResult") {
-      const ts = (entry.message as { timestamp?: number }).timestamp ?? 0;
-      if (prevRequestAt > 0 && ts > lastToolEndAt) lastToolEndAt = ts;
-      continue;
-    }
-    const sample = assistantUsage(entry);
-    if (!sample) continue;
-    if (options.modelKey && sample.modelKey !== options.modelKey) continue;
-    const prefix = sample.usage.input + sample.usage.cacheRead + sample.usage.cacheWrite;
-    const pauseMs =
-      prevRequestAt > 0 ? Math.max(lastToolEndAt, sample.timestamp) - prevRequestAt : 0;
-    if (prevPrefix > 0 && pauseMs > ttlMs && sample.usage.cacheRead >= prevPrefix * 0.5) {
-      providerKeepsPastTtl = true;
-    }
-    lastCacheHitRatio = prevPrefix > 0 ? sample.usage.cacheRead / prevPrefix : null;
-    prevPrefix = prefix;
-    prevRequestAt = sample.timestamp;
-    lastToolEndAt = sample.timestamp;
+  if (tracker.prevRequestAt <= 0) {
+    return {
+      cold: false,
+      providerKeepsPastTtl: tracker.providerKeepsPastTtl,
+      idleMs: null,
+      lastCacheHitRatio: tracker.lastCacheHitRatio,
+    };
   }
-
-  if (prevRequestAt <= 0) {
-    return { cold: false, providerKeepsPastTtl, idleMs: null, lastCacheHitRatio };
-  }
-  const idleMs = Math.max(0, Math.max(now, lastToolEndAt) - prevRequestAt);
-  const cold = !providerKeepsPastTtl && idleMs > ttlMs;
-  return { cold, providerKeepsPastTtl, idleMs, lastCacheHitRatio };
+  const idleMs = Math.max(0, Math.max(now, tracker.lastToolEndAt) - tracker.prevRequestAt);
+  return {
+    cold: !tracker.providerKeepsPastTtl && idleMs > ttlMs,
+    providerKeepsPastTtl: tracker.providerKeepsPastTtl,
+    idleMs,
+    lastCacheHitRatio: tracker.lastCacheHitRatio,
+  };
 }
 
 /**
@@ -182,14 +201,12 @@ export function carryUsd(
     }
     const sample = assistantUsage(entry);
     if (!sample || sample.timestamp <= afterTimestamp) continue;
-    const prefix = sample.usage.input + sample.usage.cacheRead + sample.usage.cacheWrite;
     if (basePrefix === null) {
-      basePrefix = prefix;
+      basePrefix = sample.prefix;
       continue;
     }
-    const added = Math.max(0, prefix - basePrefix);
-    const cacheMissed = sample.usage.cacheRead < basePrefix;
-    total += added * (cacheMissed ? prices.write : prices.read);
+    const added = Math.max(0, sample.prefix - basePrefix);
+    total += added * (sample.cacheRead < basePrefix ? prices.write : prices.read);
   }
   return total;
 }
@@ -205,7 +222,7 @@ export interface SessionRunStats {
 function median(values: readonly number[]): number {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)] ?? 0;
+  return sorted[Math.floor(sorted.length / 2)] as number;
 }
 
 /** Measures this session's typical reply size, tool-result size, and post-elision recall count. */
@@ -218,25 +235,17 @@ export function sessionRunStats(branch: readonly SessionEntry[]): SessionRunStat
     if (entry.type !== "message") continue;
     if (entry.message.role === "assistant") {
       const sample = assistantUsage(entry);
-      if (sample) outputs.push(sample.usage.output);
-      const blocks = Array.isArray(entry.message.content) ? entry.message.content : [];
-      for (const block of blocks) {
-        if (
-          typeof block === "object" &&
-          block !== null &&
-          "type" in block &&
-          block.type === "toolCall" &&
-          "arguments" in block
-        ) {
-          const rawArgs = JSON.stringify(block.arguments ?? "");
-          if (rawArgs.includes("inspectEntry")) inspectEntryCalls += 1;
+      if (sample) outputs.push(sample.output);
+      for (const block of entry.message.content) {
+        if (block.type === "toolCall" && JSON.stringify(block.arguments).includes("inspectEntry")) {
+          inspectEntryCalls += 1;
         }
       }
     } else if (entry.message.role === "toolResult") {
-      const content = entry.message.content;
-      const chars = Array.isArray(content)
-        ? content.reduce((sum, block) => sum + (block.type === "text" ? block.text.length : 0), 0)
-        : 0;
+      const chars = entry.message.content.reduce(
+        (sum, block) => sum + (block.type === "text" ? block.text.length : 0),
+        0,
+      );
       resultChars.push(chars);
     }
   }
@@ -285,9 +294,6 @@ const roundUsd = (value: number): number => Math.round(value * 1e6) / 1e6;
 /**
  * Decides whether a context edit (elide/summarize/compact) pays back in USD (when priced)
  * or token-breakeven turns (when unpriced).
- *
- * On a cold cache, rewriting the kept suffix costs `$0` extra and removing `tokensFreed`
- * saves immediate write cost (`tokensFreed * prices.write`) plus future reads.
  */
 export function evaluateEditEconomics(input: EditEconomicsInput): EditEconomicsDecision {
   if (input.tokensFreed <= 0) {
@@ -305,10 +311,9 @@ export function evaluateEditEconomics(input: EditEconomicsInput): EditEconomicsD
   const { prices } = input;
 
   if (!prices.priced) {
-    const ratio = DEFAULT_PAYBACK_MULTIPLIER;
     const breakeven = input.cacheCold
       ? 0
-      : Math.ceil((ratio * input.reprefillTokens) / input.tokensFreed);
+      : Math.ceil((DEFAULT_PAYBACK_MULTIPLIER * input.reprefillTokens) / input.tokensFreed);
     return {
       pays: input.cacheCold || remaining >= breakeven,
       reason: input.cacheCold ? "cold_cache_pays" : "unpriced_token_heuristic",
@@ -327,43 +332,23 @@ export function evaluateEditEconomics(input: EditEconomicsInput): EditEconomicsD
   const savingUsd = input.cacheCold
     ? input.tokensFreed * (prices.write + prices.read * Math.max(0, remaining - 1))
     : input.tokensFreed * prices.read * remaining;
-
-  const perRequestSaving = input.tokensFreed * prices.read;
   const breakevenRequests =
     input.cacheCold && extraUsd <= input.tokensFreed * prices.write
       ? 0
-      : perRequestSaving > 0
-        ? Math.ceil(costUsd / perRequestSaving)
-        : null;
+      : Math.ceil(costUsd / (input.tokensFreed * prices.read));
 
-  if (input.carryUsd !== undefined && input.carryUsd !== null && input.carryUsd < costUsd) {
-    return {
-      pays: false,
-      reason: "carry_below_cost",
-      breakevenRequests,
-      rewriteUsd: roundUsd(rewriteUsd),
-      costUsd: roundUsd(costUsd),
-      savingUsd: roundUsd(savingUsd),
-    };
-  }
-
-  if (savingUsd < costUsd) {
-    return {
-      pays: false,
-      reason: "saving_below_cost",
-      breakevenRequests,
-      rewriteUsd: roundUsd(rewriteUsd),
-      costUsd: roundUsd(costUsd),
-      savingUsd: roundUsd(savingUsd),
-    };
-  }
-
-  return {
-    pays: true,
-    reason: input.cacheCold ? "cold_cache_pays" : "pays",
+  const base = {
     breakevenRequests,
     rewriteUsd: roundUsd(rewriteUsd),
     costUsd: roundUsd(costUsd),
     savingUsd: roundUsd(savingUsd),
   };
+
+  if (input.carryUsd != null && input.carryUsd < costUsd) {
+    return { pays: false, reason: "carry_below_cost", ...base };
+  }
+  if (savingUsd < costUsd) {
+    return { pays: false, reason: "saving_below_cost", ...base };
+  }
+  return { pays: true, reason: input.cacheCold ? "cold_cache_pays" : "pays", ...base };
 }

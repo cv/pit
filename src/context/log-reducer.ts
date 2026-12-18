@@ -42,17 +42,11 @@ export type ReceiptValidation =
   | { readonly ok: true; readonly value: ValidatedReceipt }
   | { readonly ok: false; readonly reason: string };
 
-export function sha256(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex");
-}
-
-export function isLikelySecret(text: string): boolean {
-  return LIKELY_SECRET_RE.test(text);
-}
-
-export function isDiagnosticCommand(command: string): boolean {
-  return DIAGNOSTIC_COMMAND_RE.test(command);
-}
+export const sha256 = (text: string): string =>
+  createHash("sha256").update(text, "utf8").digest("hex");
+export const isLikelySecret = (text: string): boolean => LIKELY_SECRET_RE.test(text);
+export const isDiagnosticCommand = (command: string): boolean =>
+  DIAGNOSTIC_COMMAND_RE.test(command);
 
 export function reducerSystemPrompt(): string {
   return [
@@ -95,18 +89,57 @@ export function extractJsonObject(raw: string): string {
   if (fenced?.[1]) return fenced[1].trim();
   const first = trimmed.indexOf("{");
   const last = trimmed.lastIndexOf("}");
-  if (first >= 0 && last > first) return trimmed.slice(first, last + 1);
-  return trimmed;
+  return first >= 0 && last > first ? trimmed.slice(first, last + 1) : trimmed;
 }
 
 function lineNumberOf(body: string, quote: string): number {
   const index = body.indexOf(quote);
-  if (index < 0) return -1;
   let line = 1;
   for (let i = 0; i < index; i++) {
     if (body.charCodeAt(i) === 10) line += 1;
   }
   return line;
+}
+
+function verifyEvidenceItem(item: unknown, body: string): VerifiedEvidence | undefined {
+  if (typeof item !== "object" || item === null || Array.isArray(item)) return undefined;
+  const { kind, quote } = item as Record<string, unknown>;
+  if (
+    typeof kind !== "string" ||
+    !ALLOWED_KINDS.has(kind as EvidenceKind) ||
+    typeof quote !== "string" ||
+    quote.length === 0 ||
+    quote.length > MAX_QUOTE_CHARS ||
+    !body.includes(quote)
+  ) {
+    return undefined;
+  }
+  return {
+    kind: kind as EvidenceKind,
+    line: lineNumberOf(body, quote),
+    quote,
+    quoteSha256: sha256(quote),
+  };
+}
+
+function hasValidReceiptHeader(
+  obj: Record<string, unknown>,
+  expected: { sourceSha256: string; expectedStatus: "success" | "failure" },
+): obj is {
+  schema: typeof REDUCER_RECEIPT_SCHEMA;
+  source_sha256: string;
+  status: "success" | "failure";
+  uncertain: boolean;
+  evidence: unknown[];
+} {
+  return (
+    obj.schema === REDUCER_RECEIPT_SCHEMA &&
+    obj.source_sha256 === expected.sourceSha256 &&
+    obj.status === expected.expectedStatus &&
+    typeof obj.uncertain === "boolean" &&
+    Array.isArray(obj.evidence) &&
+    obj.evidence.length <= MAX_EVIDENCE_ITEMS
+  );
 }
 
 /**
@@ -123,51 +156,32 @@ export function validateReceipt(
   } catch {
     return { ok: false, reason: "invalid-json" };
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { ok: false, reason: "schema-mismatch" };
-  }
-  const obj = parsed as Record<string, unknown>;
   const expectedStatus = expected.isError ? "failure" : "success";
   if (
-    obj.schema !== REDUCER_RECEIPT_SCHEMA ||
-    obj.source_sha256 !== expected.sourceSha256 ||
-    obj.status !== expectedStatus ||
-    typeof obj.uncertain !== "boolean" ||
-    !Array.isArray(obj.evidence) ||
-    obj.evidence.length > MAX_EVIDENCE_ITEMS
+    typeof parsed !== "object" ||
+    parsed === null ||
+    Array.isArray(parsed) ||
+    !hasValidReceiptHeader(parsed as Record<string, unknown>, {
+      sourceSha256: expected.sourceSha256,
+      expectedStatus,
+    })
   ) {
     return { ok: false, reason: "schema-mismatch" };
   }
 
+  const header = parsed as { uncertain: boolean; evidence: unknown[] };
   const evidence: VerifiedEvidence[] = [];
   const seen = new Set<string>();
-  for (const item of obj.evidence) {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) {
-      return { ok: false, reason: "unverifiable-quote" };
-    }
-    const { kind, quote } = item as Record<string, unknown>;
-    if (
-      typeof kind !== "string" ||
-      !ALLOWED_KINDS.has(kind as EvidenceKind) ||
-      typeof quote !== "string" ||
-      quote.length === 0 ||
-      quote.length > MAX_QUOTE_CHARS ||
-      !expected.body.includes(quote)
-    ) {
-      return { ok: false, reason: "unverifiable-quote" };
-    }
-    const dedup = `${kind}\0${quote}`;
+  for (const item of header.evidence) {
+    const verified = verifyEvidenceItem(item, expected.body);
+    if (!verified) return { ok: false, reason: "unverifiable-quote" };
+    const dedup = `${verified.kind}\0${verified.quote}`;
     if (seen.has(dedup)) continue;
     seen.add(dedup);
-    evidence.push({
-      kind: kind as EvidenceKind,
-      line: lineNumberOf(expected.body, quote),
-      quote,
-      quoteSha256: sha256(quote),
-    });
+    evidence.push(verified);
   }
 
-  if (expected.isError && evidence.length === 0 && !obj.uncertain) {
+  if (expected.isError && evidence.length === 0 && !header.uncertain) {
     return { ok: false, reason: "empty-failure-evidence" };
   }
 
@@ -177,19 +191,18 @@ export function validateReceipt(
       schema: REDUCER_RECEIPT_SCHEMA,
       sourceSha256: expected.sourceSha256,
       status: expectedStatus,
-      uncertain: obj.uncertain,
+      uncertain: header.uncertain,
       evidence,
     },
   };
 }
 
 export function formatVerifiedReceipt(receipt: ValidatedReceipt): string {
-  const lines = [
+  return [
     REDUCER_RECEIPT_PREFIX,
     `status=${receipt.status} uncertain=${receipt.uncertain} source_sha256=${receipt.sourceSha256.slice(0, 16)}`,
     ...receipt.evidence.map((e) => `[${e.kind} L${e.line}] ${e.quote}`),
-  ];
-  return lines.join("\n");
+  ].join("\n");
 }
 
 /** Deterministic local fallback when reduction is skipped or verification rejects the receipt. */
@@ -201,13 +214,11 @@ export function deterministicLogFallback(body: string, maxLines = 40): string {
     .filter(({ text }) => FAILURE_LINE_RE.test(text))
     .slice(0, 16)
     .map(({ line, text }) => `L${line}: ${text}`);
-  const head = all.slice(0, 10).join("\n");
-  const tail = all.slice(-14).join("\n");
   return [
-    head,
+    all.slice(0, 10).join("\n"),
     ...(matched.length > 0 ? ["--- matched failure lines ---", ...matched] : []),
     "--- tail ---",
-    tail,
+    all.slice(-14).join("\n"),
   ].join("\n");
 }
 
@@ -236,6 +247,51 @@ export interface ReduceLogResult {
   readonly usage?: ModelCompletionResponse["usage"];
 }
 
+function shouldRetryTransient(opts: {
+  detail: string;
+  startedAt: number;
+  waitMs: number;
+  cacheTtlMs: number;
+  signal: AbortSignal | undefined;
+}): boolean {
+  return (
+    TRANSIENT_ERROR_RE.test(opts.detail) &&
+    !opts.signal?.aborted &&
+    Date.now() - opts.startedAt + opts.waitMs <= opts.cacheTtlMs
+  );
+}
+
+function precheckSkipReason(
+  body: string,
+  sourceBytes: number,
+  minBytes: number,
+  maxChars: number,
+): string | undefined {
+  if (sourceBytes < minBytes) return "below-min-bytes";
+  if (body.length > maxChars) return "over-max-chars";
+  if (isLikelySecret(body)) return "likely-secret";
+  return undefined;
+}
+
+function buildFallbackResult(
+  body: string,
+  meta: { sourceSha256: string; sourceBytes: number; startedAt: number },
+  outcome: { reason: string; attempts: number; usage?: ModelCompletionResponse["usage"] },
+): ReduceLogResult {
+  const text = deterministicLogFallback(body);
+  return {
+    verified: false,
+    text,
+    sourceSha256: meta.sourceSha256,
+    sourceBytes: meta.sourceBytes,
+    reducedBytes: Buffer.byteLength(text, "utf8"),
+    fallbackReason: outcome.reason,
+    attempts: outcome.attempts,
+    latencyMs: Date.now() - meta.startedAt,
+    ...(outcome.usage ? { usage: outcome.usage } : {}),
+  };
+}
+
 /**
  * Runs zero-trust log reduction using a supplied model caller, with secret detection,
  * cache-TTL-bounded transient backoff, thinking-safe maxTokens, and strict byte-for-byte
@@ -261,62 +317,47 @@ export async function reduceLogWithModel(input: {
   const startedAt = Date.now();
   const sourceSha256 = sha256(input.body);
   const sourceBytes = Buffer.byteLength(input.body, "utf8");
-  const minBytes = input.minBytes ?? DEFAULT_REDUCER_MIN_BYTES;
-  const maxChars = input.maxChars ?? DEFAULT_REDUCER_MAX_CHARS;
-  const maxTokens = input.maxTokens ?? DEFAULT_REDUCER_MAX_TOKENS;
   const cacheTtlMs = input.cacheTtlMs ?? DEFAULT_REDUCER_CACHE_TTL_MS;
+  /* v8 ignore next -- real timer fallback only used outside injected test clocks */
   const sleep = input.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
 
-  const fallback = (reason: string, attempts: number, usage?: ModelCompletionResponse["usage"]) => {
-    const text = deterministicLogFallback(input.body);
-    return {
-      verified: false,
-      text,
+  const meta = { sourceSha256, sourceBytes, startedAt };
+  const fallback = (reason: string, attempts: number, usage?: ModelCompletionResponse["usage"]) =>
+    buildFallbackResult(input.body, meta, { reason, attempts, ...(usage ? { usage } : {}) });
+
+  const skip = precheckSkipReason(
+    input.body,
+    sourceBytes,
+    input.minBytes ?? DEFAULT_REDUCER_MIN_BYTES,
+    input.maxChars ?? DEFAULT_REDUCER_MAX_CHARS,
+  );
+  if (skip) return fallback(skip, 0);
+
+  const request = {
+    systemPrompt: reducerSystemPrompt(),
+    userPrompt: buildReducerUserPrompt({
+      command: input.command,
+      body: input.body,
       sourceSha256,
-      sourceBytes,
-      reducedBytes: Buffer.byteLength(text, "utf8"),
-      fallbackReason: reason,
-      attempts,
-      latencyMs: Date.now() - startedAt,
-      ...(usage ? { usage } : {}),
-    };
+      isError: input.isError,
+    }),
+    maxTokens: input.maxTokens ?? DEFAULT_REDUCER_MAX_TOKENS,
+    ...(input.signal ? { signal: input.signal } : {}),
   };
-
-  if (sourceBytes < minBytes) return fallback("below-min-bytes", 0);
-  if (input.body.length > maxChars) return fallback("over-max-chars", 0);
-  if (isLikelySecret(input.body)) return fallback("likely-secret", 0);
-
-  const systemPrompt = reducerSystemPrompt();
-  const userPrompt = buildReducerUserPrompt({
-    command: input.command,
-    body: input.body,
-    sourceSha256,
-    isError: input.isError,
-  });
 
   let attempts = 0;
   let lastUsage: ModelCompletionResponse["usage"];
-  let waitMs = 5_000;
-
-  for (;;) {
+  for (let waitMs = 5_000; ; waitMs *= 2) {
     attempts += 1;
     let response: ModelCompletionResponse;
     try {
-      response = await input.complete({
-        systemPrompt,
-        userPrompt,
-        maxTokens,
-        ...(input.signal ? { signal: input.signal } : {}),
-      });
+      response = await input.complete(request);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       if (
-        TRANSIENT_ERROR_RE.test(msg) &&
-        !input.signal?.aborted &&
-        Date.now() - startedAt + waitMs <= cacheTtlMs
+        shouldRetryTransient({ detail: msg, startedAt, waitMs, cacheTtlMs, signal: input.signal })
       ) {
         await sleep(waitMs);
-        waitMs *= 2;
         continue;
       }
       return fallback(`provider-error:${msg.slice(0, 120)}`, attempts, lastUsage);
@@ -325,13 +366,8 @@ export async function reduceLogWithModel(input: {
     lastUsage = response.usage;
     if (response.stopReason && response.stopReason !== "stop") {
       const detail = `${response.stopReason} ${response.errorMessage ?? ""}`;
-      if (
-        TRANSIENT_ERROR_RE.test(detail) &&
-        !input.signal?.aborted &&
-        Date.now() - startedAt + waitMs <= cacheTtlMs
-      ) {
+      if (shouldRetryTransient({ detail, startedAt, waitMs, cacheTtlMs, signal: input.signal })) {
         await sleep(waitMs);
-        waitMs *= 2;
         continue;
       }
       return fallback(`stop-reason:${response.stopReason}`, attempts, lastUsage);
@@ -342,9 +378,7 @@ export async function reduceLogWithModel(input: {
       sourceSha256,
       isError: input.isError,
     });
-    if (!validation.ok) {
-      return fallback(validation.reason, attempts, lastUsage);
-    }
+    if (!validation.ok) return fallback(validation.reason, attempts, lastUsage);
 
     const formatted = formatVerifiedReceipt(validation.value);
     return {

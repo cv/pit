@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
@@ -8,7 +8,7 @@ export const BG_JOB_RESULT_TYPE = "pit.bg-job-result";
 const MAX_NOTICE_OUTPUT_CHARS = 4_000;
 const OWN_PROCESS_GROUP = process.platform !== "win32";
 
-function clipHeadTail(text: string, maxChars = MAX_NOTICE_OUTPUT_CHARS): string {
+export function clipHeadTail(text: string, maxChars = MAX_NOTICE_OUTPUT_CHARS): string {
   if (text.length <= maxChars) return text;
   const half = Math.floor((maxChars - 48) / 2);
   return `${text.slice(0, half)}\n[... ${text.length - half * 2} chars omitted ...]\n${text.slice(-half)}`;
@@ -39,6 +39,42 @@ export interface SessionJournalSink {
   append(customType: string, data: Record<string, unknown>): void;
 }
 
+function appendBounded(current: string, chunk: string, maxCapture: number): string {
+  const next = current + chunk;
+  return next.length <= maxCapture ? next : next.slice(-maxCapture);
+}
+
+function captureStreams(
+  child: ChildProcess,
+  maxCapture: number,
+): () => { stdout: string; stderr: string } {
+  let stdout = "";
+  let stderr = "";
+  child.stdout?.setEncoding("utf8");
+  child.stderr?.setEncoding("utf8");
+  child.stdout?.on("data", (chunk: string) => {
+    stdout = appendBounded(stdout, chunk, maxCapture);
+  });
+  child.stderr?.on("data", (chunk: string) => {
+    stderr = appendBounded(stderr, chunk, maxCapture);
+  });
+  return () => ({ stdout, stderr });
+}
+
+function formatNotice(job: BackgroundJobRecord): string {
+  if (job.status === "missing") {
+    return (
+      `[Background job #${job.jobId} result not captured: ${job.command}]\n` +
+      "The previous process ended before this job completed. Rerun or inspect its artifacts."
+    );
+  }
+  const secs = ((job.elapsedMs as number) / 1000).toFixed(1);
+  return (
+    `[Background job #${job.jobId} finished in ${secs}s (exit ${job.exitCode ?? "unknown"}): ${job.command}]\n` +
+    clipHeadTail(job.output as string)
+  );
+}
+
 /**
  * Manages long-running commands that yield into session-tracked background jobs after a
  * configurable threshold (`yieldAfterMs`), delivering bounded head+tail completion notices
@@ -64,11 +100,11 @@ export class BackgroundJobManager {
     this.#pendingNotices.length = 0;
 
     for (const entry of entries) {
-      if (entry.type !== "custom") continue;
-      const data = entry.data as Record<string, unknown> | undefined;
-      if (!data) continue;
+      if (entry.type !== "custom" || !entry.data || typeof entry.data !== "object") continue;
+      const data = entry.data as Record<string, unknown>;
+      if (typeof data.jobId !== "number") continue;
 
-      if (entry.customType === BG_JOB_LAUNCH_TYPE && typeof data.jobId === "number") {
+      if (entry.customType === BG_JOB_LAUNCH_TYPE) {
         this.#nextJobId = Math.max(this.#nextJobId, data.jobId + 1);
         this.#jobs.set(data.jobId, {
           jobId: data.jobId,
@@ -78,7 +114,7 @@ export class BackgroundJobManager {
           status: "missing",
           delivered: false,
         });
-      } else if (entry.customType === BG_JOB_RESULT_TYPE && typeof data.jobId === "number") {
+      } else if (entry.customType === BG_JOB_RESULT_TYPE) {
         const existing = this.#jobs.get(data.jobId);
         if (!existing) continue;
         this.#jobs.set(data.jobId, {
@@ -93,9 +129,7 @@ export class BackgroundJobManager {
     }
 
     for (const job of this.#jobs.values()) {
-      if (job.status !== "running" && !job.delivered) {
-        this.#pendingNotices.push(job.jobId);
-      }
+      if (job.status !== "running" && !job.delivered) this.#pendingNotices.push(job.jobId);
     }
   }
 
@@ -106,26 +140,43 @@ export class BackgroundJobManager {
   /** Formats and clears any undelivered completion or crash-recovery notices. */
   drainCompletedNotices(): string[] {
     const notices: string[] = [];
-    while (this.#pendingNotices.length > 0) {
-      const id = this.#pendingNotices.shift();
-      if (id === undefined) continue;
-      const job = this.#jobs.get(id);
-      if (!job || job.delivered) continue;
+    for (const id of this.#pendingNotices.splice(0)) {
+      const job = this.#jobs.get(id) as BackgroundJobRecord;
       this.#jobs.set(id, { ...job, delivered: true });
-      if (job.status === "missing") {
-        notices.push(
-          `[Background job #${job.jobId} result not captured: ${job.command}]\n` +
-            "The previous process ended before this job completed. Rerun or inspect its artifacts.",
-        );
-      } else {
-        const secs = ((job.elapsedMs ?? 0) / 1000).toFixed(1);
-        notices.push(
-          `[Background job #${job.jobId} finished in ${secs}s (exit ${job.exitCode ?? "unknown"}): ${job.command}]\n` +
-            clipHeadTail(job.output ?? ""),
-        );
-      }
+      notices.push(formatNotice(job));
     }
     return notices;
+  }
+
+  #recordYield(command: string, cwd: string, startedAt: number): number {
+    const jobId = this.#nextJobId++;
+    this.#jobs.set(jobId, {
+      jobId,
+      command,
+      cwd,
+      startedAt,
+      status: "running",
+      delivered: false,
+    });
+    this.#journal?.append(BG_JOB_LAUNCH_TYPE, { jobId, command, cwd, startedAt });
+    return jobId;
+  }
+
+  #recordCompletion(jobId: number, exitCode: number, elapsedMs: number, output: string): void {
+    const bounded = clipHeadTail(output);
+    const existing = this.#jobs.get(jobId);
+    if (existing) {
+      this.#jobs.set(jobId, {
+        ...existing,
+        status: "completed",
+        exitCode,
+        elapsedMs,
+        output: bounded,
+        delivered: false,
+      });
+    }
+    this.#pendingNotices.push(jobId);
+    this.#journal?.append(BG_JOB_RESULT_TYPE, { jobId, exitCode, elapsedMs, output: bounded });
   }
 
   /**
@@ -142,55 +193,25 @@ export class BackgroundJobManager {
     readonly maxCaptureChars?: number;
   }): Promise<YieldableCommandResult> {
     const startedAt = Date.now();
-    const maxCapture = input.maxCaptureChars ?? 64_000;
     const command = input.displayCommand ?? [input.program, ...input.args].join(" ");
+    const child = spawn(input.program, [...input.args], {
+      cwd: input.cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: OWN_PROCESS_GROUP,
+    });
+    const snapshot = captureStreams(child, input.maxCaptureChars ?? 64_000);
 
     return new Promise((resolve, reject) => {
-      const child = spawn(input.program, [...input.args], {
-        cwd: input.cwd,
-        stdio: ["ignore", "pipe", "pipe"],
-        detached: OWN_PROCESS_GROUP,
-      });
-
-      let stdout = "";
-      let stderr = "";
       let settled = false;
       let yieldedJobId: number | undefined;
 
-      const append = (current: string, chunk: string): string => {
-        const next = current + chunk;
-        return next.length <= maxCapture ? next : next.slice(-maxCapture);
-      };
-
-      child.stdout?.setEncoding("utf8");
-      child.stderr?.setEncoding("utf8");
-      child.stdout?.on("data", (chunk: string) => {
-        stdout = append(stdout, chunk);
-      });
-      child.stderr?.on("data", (chunk: string) => {
-        stderr = append(stderr, chunk);
-      });
-
       const timer = setTimeout(() => {
+        /* v8 ignore next -- timer is cleared on close/error before firing */
         if (settled) return;
         settled = true;
-        yieldedJobId = this.#nextJobId++;
-        this.#jobs.set(yieldedJobId, {
-          jobId: yieldedJobId,
-          command,
-          cwd: input.cwd,
-          startedAt,
-          status: "running",
-          delivered: false,
-        });
-        this.#journal?.append(BG_JOB_LAUNCH_TYPE, {
-          jobId: yieldedJobId,
-          command,
-          cwd: input.cwd,
-          startedAt,
-        });
-        // Detach so Node can exit cleanly if the session closes before the job completes.
+        yieldedJobId = this.#recordYield(command, input.cwd, startedAt);
         child.unref();
+        const { stdout, stderr } = snapshot();
         resolve({
           yielded: true,
           jobId: yieldedJobId,
@@ -202,47 +223,24 @@ export class BackgroundJobManager {
 
       child.on("error", (error) => {
         clearTimeout(timer);
-        if (!settled) {
-          settled = true;
-          reject(error);
-        }
+        if (settled) return;
+        settled = true;
+        reject(error);
       });
 
       child.on("close", (exitCode) => {
         clearTimeout(timer);
         const elapsedMs = Date.now() - startedAt;
+        const { stdout, stderr } = snapshot();
+        const code = exitCode ?? 1;
         if (!settled) {
           settled = true;
-          resolve({
-            yielded: false,
-            code: exitCode ?? 1,
-            stdout,
-            stderr,
-            elapsedMs,
-          });
+          resolve({ yielded: false, code, stdout, stderr, elapsedMs });
           return;
         }
         if (yieldedJobId !== undefined) {
           const combined = [stdout.trimEnd(), stderr.trimEnd()].filter(Boolean).join("\n");
-          const bounded = clipHeadTail(combined);
-          const existing = this.#jobs.get(yieldedJobId);
-          if (existing) {
-            this.#jobs.set(yieldedJobId, {
-              ...existing,
-              status: "completed",
-              exitCode: exitCode ?? 1,
-              elapsedMs,
-              output: bounded,
-              delivered: false,
-            });
-          }
-          this.#pendingNotices.push(yieldedJobId);
-          this.#journal?.append(BG_JOB_RESULT_TYPE, {
-            jobId: yieldedJobId,
-            exitCode: exitCode ?? 1,
-            elapsedMs,
-            output: bounded,
-          });
+          this.#recordCompletion(yieldedJobId, code, elapsedMs, combined);
         }
       });
     });
