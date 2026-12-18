@@ -177,7 +177,9 @@ function sessionEconomics(
           planAnchor: {
             id: preservation.planAnchor.id,
             thinkingChars: preservation.planAnchor.thinkingChars,
-            toolCallIds: [...preservation.planAnchor.toolCallIds],
+            toolCallIds: preservation.planAnchor.toolCallIds.map((id) =>
+              id.replace(/__thought__[\s\S]*$/, "").slice(0, 80),
+            ),
           },
         }
       : {}),
