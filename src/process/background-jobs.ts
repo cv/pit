@@ -4,6 +4,7 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
 export const BG_JOB_LAUNCH_TYPE = "pit.bg-job-launch";
 export const BG_JOB_RESULT_TYPE = "pit.bg-job-result";
+export const BG_JOB_DELIVERED_TYPE = "pit.bg-job-delivered";
 
 const MAX_NOTICE_OUTPUT_CHARS = 4_000;
 const OWN_PROCESS_GROUP = process.platform !== "win32";
@@ -125,6 +126,9 @@ export class BackgroundJobManager {
           output: typeof data.output === "string" ? data.output : "",
           delivered: data.delivered === true,
         });
+      } else if (entry.customType === BG_JOB_DELIVERED_TYPE) {
+        const existing = this.#jobs.get(data.jobId);
+        if (existing) this.#jobs.set(data.jobId, { ...existing, delivered: true });
       }
     }
 
@@ -143,6 +147,7 @@ export class BackgroundJobManager {
     for (const id of this.#pendingNotices.splice(0)) {
       const job = this.#jobs.get(id) as BackgroundJobRecord;
       this.#jobs.set(id, { ...job, delivered: true });
+      this.#journal?.append(BG_JOB_DELIVERED_TYPE, { jobId: id });
       notices.push(formatNotice(job));
     }
     return notices;

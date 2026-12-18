@@ -42,6 +42,7 @@ import { ContextEditQueue } from "../../src/context/queue.js";
 import { buildContextView } from "../../src/context/view.js";
 import {
   BackgroundJobManager,
+  BG_JOB_DELIVERED_TYPE,
   BG_JOB_LAUNCH_TYPE,
   BG_JOB_RESULT_TYPE,
   clipHeadTail,
@@ -531,6 +532,7 @@ describe("Prototype 5: session-durable background yielding for long commands", (
     expect(journalEntries.map((e) => (e.type === "custom" ? e.customType : ""))).toEqual([
       BG_JOB_LAUNCH_TYPE,
       BG_JOB_RESULT_TYPE,
+      BG_JOB_DELIVERED_TYPE,
     ]);
 
     // Simulate a crash where job #2 launched but never logged a result before process exit.
@@ -543,12 +545,66 @@ describe("Prototype 5: session-durable background yielding for long commands", (
       data: { jobId: 2, command: "npm run coverage", cwd: process.cwd(), startedAt: Date.now() },
     });
 
+    // Already-delivered job #1 must NOT re-deliver after /reload or restart; only orphaned job #2 fires.
     const restarted = new BackgroundJobManager();
     restarted.restoreFromBranch(journalEntries);
     const recoveryNotices = restarted.drainCompletedNotices();
-    expect(recoveryNotices.some((n) => n.includes("Background job #2 result not captured"))).toBe(
-      true,
-    );
+    expect(recoveryNotices).toHaveLength(1);
+    expect(recoveryNotices[0]).toContain("Background job #2 result not captured");
+
+    // Prose mentioning "vitest" inside a failing typescript call does not pollute openFailures.
+    const proseMgr = SessionManager.inMemory();
+    proseMgr.appendMessage({
+      role: "assistant",
+      content: [
+        {
+          type: "toolCall",
+          id: "pr1",
+          name: "typescript",
+          arguments: {
+            code: 'async ({ gh: { prCreate } }) => prCreate({ body: "fixed vitest key" })',
+          },
+        },
+        {
+          type: "toolCall",
+          id: "pr2",
+          name: "typescript",
+          arguments: { code: "async ({ npm: { test } }) => test()" },
+        },
+      ],
+      api: "openai-responses",
+      provider: "p",
+      model: "m",
+      usage: {
+        input: 10,
+        output: 10,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 20,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "toolUse",
+      timestamp: 1,
+    });
+    proseMgr.appendMessage({
+      role: "toolResult",
+      toolCallId: "pr1",
+      toolName: "typescript",
+      content: [{ type: "text", text: "aborted" }],
+      isError: true,
+      timestamp: 2,
+    });
+    proseMgr.appendMessage({
+      role: "toolResult",
+      toolCallId: "pr2",
+      toolName: "typescript",
+      content: [{ type: "text", text: "1 test failed" }],
+      isError: true,
+      timestamp: 3,
+    });
+    expect(extractFailureLedger(proseMgr.getBranch()).openFailures.map((f) => f.key)).toEqual([
+      "typescript:npm.test",
+    ]);
   });
 });
 
