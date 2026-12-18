@@ -66,7 +66,7 @@ export interface CheckRecord {
 }
 
 const CHECK_COMMAND_RE =
-  /(?:^|[;&|()\s])(?:npm(?:\s+(?:test|run\s+(?:check|lint|build|typecheck|coverage))|\.(?:test|run)\b)|vitest|pytest|cargo\s+(?:test|check|build)|go\s+test|tsc\b|oxlint\b)/i;
+  /(?:^|[;&|()\s])(npm(?:\s+(?:test|run\s+(?:check|lint|build|typecheck|coverage))|\.(?:test|run)\b)|vitest|pytest|cargo\s+(?:test|check|build)|go\s+test|tsc\b|oxlint\b)/i;
 
 function normalizeCheckKey(toolName: string, args: unknown): string | undefined {
   const record = args as Record<string, unknown> | null;
@@ -74,7 +74,7 @@ function normalizeCheckKey(toolName: string, args: unknown): string | undefined 
   if (typeof raw !== "string") return undefined;
   const match = CHECK_COMMAND_RE.exec(raw);
   if (!match) return undefined;
-  return `${toolName}:${match[0].trim().replace(/\s+/g, " ").toLowerCase()}`;
+  return `${toolName}:${(match[1] as string).replace(/\s+/g, " ").toLowerCase()}`;
 }
 
 function resultExcerpt(entry: Extract<SessionEntry, { type: "message" }>, maxChars = 600): string {

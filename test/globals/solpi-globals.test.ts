@@ -45,7 +45,12 @@ describe("session.economics global", () => {
       role: "assistant",
       content: [
         { type: "thinking", thinking: "Step 1: diagnose parser failure. ".repeat(30) },
-        { type: "toolCall", id: "c1", name: "bash", arguments: { command: "npm test" } },
+        {
+          type: "toolCall",
+          id: "call_12345__thought__AY89base64blob",
+          name: "bash",
+          arguments: { command: "npm test" },
+        },
       ],
       api: "openai-responses",
       provider: pricedModel.provider,
@@ -63,7 +68,7 @@ describe("session.economics global", () => {
     });
     manager.appendMessage({
       role: "toolResult",
-      toolCallId: "c1",
+      toolCallId: "call_12345__thought__AY89base64blob",
       toolName: "bash",
       content: [{ type: "text", text: "FAIL test/parser.test.ts" }],
       isError: true,
@@ -72,7 +77,12 @@ describe("session.economics global", () => {
     manager.appendMessage({
       role: "assistant",
       content: [
-        { type: "toolCall", id: "c2", name: "bash", arguments: { command: "tsc --noEmit" } },
+        {
+          type: "toolCall",
+          id: "c2",
+          name: "bash",
+          arguments: { command: "echo ok | tsc --noEmit" },
+        },
       ],
       api: "openai-responses",
       provider: pricedModel.provider,
@@ -111,7 +121,7 @@ describe("session.economics global", () => {
       cacheMode: "prefix",
       priced: true,
       paybackMultiplier: 9,
-      planAnchor: { id: anchorId },
+      planAnchor: { id: anchorId, toolCallIds: ["call_12345"] },
       openFailures: [expect.objectContaining({ key: "bash:npm test" })],
       recentPasses: [expect.objectContaining({ key: "bash:tsc" })],
     });
