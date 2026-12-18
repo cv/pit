@@ -60,8 +60,7 @@ export async function buildToolResult(input: {
   value: unknown;
   /** The working directory returned read paths are relative to. */
   cwd: string;
-  sessionFile?: string | undefined;
-  sessionId?: string | undefined;
+  session?: { getSessionFile(): string | undefined; getSessionId(): string } | undefined;
   namedFunction?: string;
   projectFunction: boolean;
   saveOnly: boolean;
@@ -94,9 +93,10 @@ export async function buildToolResult(input: {
     input.imageMetadata.map(({ file, note }) => `\nImage: ${file}\n${note}`).join("") +
     input.imageOmissions.map((omission) => `\n${omission}`).join("");
   // The spill path is chosen first so the notice that names it fits in the reserved budget.
+  const sessionFile = input.session?.getSessionFile();
   const spillPath = spillArchivePath({
-    sessionFile: input.sessionFile,
-    sessionId: input.sessionId,
+    sessionFile,
+    sessionId: input.session?.getSessionId(),
     fileName: `pit-result-${randomUUID()}.json`,
     requireExistingSessionFile: true,
   });
@@ -107,7 +107,7 @@ export async function buildToolResult(input: {
   });
   const resultFile = output.truncated
     ? await writeSpillArchive(spillPath, input.value, {
-        createDir: Boolean(input.sessionFile && spillPath.includes("pit-spills")),
+        createDir: Boolean(sessionFile && spillPath.includes("pit-spills")),
       })
     : undefined;
   const skillFiles = returnedSkillFiles(output.value, input.cwd, input.functionState.skills);

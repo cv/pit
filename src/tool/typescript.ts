@@ -271,8 +271,7 @@ async function executeTypeScriptTool(request: TypeScriptToolExecution) {
     const result = await buildToolResult({
       value,
       cwd: request.ctx.cwd,
-      sessionFile: request.ctx.sessionManager.getSessionFile(),
-      sessionId: request.ctx.sessionManager.getSessionId(),
+      session: request.ctx.sessionManager,
       ...(preparedFunction.name ? { namedFunction: preparedFunction.name } : {}),
       projectFunction: preparedFunction.projectMetadata !== undefined,
       saveOnly: request.params.saveOnly === true,

@@ -23,10 +23,14 @@ import {
   modelPrices,
   observedCacheCold,
   paybackMultiplier,
+  sessionRunStats,
   type ModelCostConfig,
 } from "../../src/context/economics.js";
 import { outlineContext } from "../../src/context/inspect.js";
 import {
+  deterministicLogFallback,
+  isDiagnosticCommand,
+  REDUCER_RECEIPT_PREFIX,
   REDUCER_RECEIPT_SCHEMA,
   reduceLogWithModel,
   sha256,
@@ -40,6 +44,7 @@ import {
   BackgroundJobManager,
   BG_JOB_LAUNCH_TYPE,
   BG_JOB_RESULT_TYPE,
+  clipHeadTail,
 } from "../../src/process/background-jobs.js";
 import { SessionBuilder } from "../support/context-session.js";
 
@@ -544,5 +549,618 @@ describe("Prototype 5: session-durable background yielding for long commands", (
     expect(recoveryNotices.some((n) => n.includes("Background job #2 result not captured"))).toBe(
       true,
     );
+  });
+});
+
+describe("Prototype edge contracts & negative controls", () => {
+  it("handles zero freed tokens, carry ski-rental gating, warm-cache payback, and compaction resets", () => {
+    const prices = modelPrices({ input: 7.34, output: 36.7, cacheRead: 0.73, cacheWrite: 7.34 });
+    expect(
+      evaluateEditEconomics({
+        tokensFreed: 0,
+        reprefillTokens: 10_000,
+        expectedRemainingRequests: 10,
+        cacheCold: false,
+        prices,
+      }),
+    ).toMatchObject({ pays: false, reason: "nothing_freed" });
+
+    expect(
+      evaluateEditEconomics({
+        tokensFreed: 20_000,
+        reprefillTokens: 10_000,
+        expectedRemainingRequests: 20,
+        cacheCold: false,
+        prices,
+        carryUsd: 0.001,
+      }),
+    ).toMatchObject({ pays: false, reason: "carry_below_cost" });
+
+    expect(
+      evaluateEditEconomics({
+        tokensFreed: 20_000,
+        reprefillTokens: 10_000,
+        expectedRemainingRequests: 20,
+        cacheCold: false,
+        prices,
+        carryUsd: 5,
+      }),
+    ).toMatchObject({ pays: true, reason: "pays" });
+
+    expect(carryUsd([], modelPrices(undefined))).toBe(0);
+    expect(observedCacheCold([]).idleMs).toBeNull();
+    expect(sessionRunStats([])).toEqual({
+      requests: 0,
+      medianOutputTokens: 0,
+      medianToolResultTokens: 0,
+      meanToolResultChars: 0,
+      inspectEntryCalls: 0,
+    });
+
+    const branch: SessionEntry[] = [
+      {
+        type: "compaction",
+        id: "c-1",
+        parentId: null,
+        timestamp: new Date(1000).toISOString(),
+        summary: "older",
+        firstKeptEntryId: "a-1",
+        tokensBefore: 1000,
+      } as unknown as SessionEntry,
+      {
+        type: "message",
+        id: "a-1",
+        parentId: "c-1",
+        timestamp: new Date(2000).toISOString(),
+        message: {
+          role: "assistant",
+          content: [
+            {
+              type: "toolCall",
+              id: "t1",
+              name: "typescript",
+              arguments: { code: "session.inspectEntry('x')" },
+            },
+          ],
+          api: "openai-responses",
+          provider: "nvidia-internal",
+          model: "gpt-6-astra",
+          usage: {
+            input: 10_000,
+            output: 300,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 10_300,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "toolUse",
+          timestamp: 2000,
+        },
+      } as unknown as SessionEntry,
+      {
+        type: "message",
+        id: "r-1",
+        parentId: "a-1",
+        timestamp: new Date(5000).toISOString(),
+        message: {
+          role: "toolResult",
+          toolCallId: "t1",
+          toolName: "typescript",
+          content: [{ type: "text", text: "ok" }],
+          isError: false,
+          timestamp: 5000,
+        },
+      } as unknown as SessionEntry,
+      {
+        type: "message",
+        id: "a-2",
+        parentId: "r-1",
+        timestamp: new Date(6000).toISOString(),
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "done" }],
+          api: "openai-responses",
+          provider: "nvidia-internal",
+          model: "gpt-6-astra",
+          usage: {
+            input: 5_000,
+            output: 200,
+            cacheRead: 10_000,
+            cacheWrite: 0,
+            totalTokens: 15_200,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "stop",
+          timestamp: 6000,
+        },
+      } as unknown as SessionEntry,
+    ];
+    expect(
+      observedCacheCold(branch, { now: 7000, modelKey: "nvidia-internal/gpt-6-astra" }).cold,
+    ).toBe(false);
+    expect(carryUsd(branch, prices)).toBeGreaterThan(0);
+    expect(sessionRunStats(branch).inspectEntryCalls).toBe(1);
+  });
+
+  it("clears failure ledger on subsequent passing check, clips long failure excerpts, and handles fileKeepMaxChars bounds", () => {
+    const manager = SessionManager.inMemory();
+    manager.appendMessage({ role: "user", content: "Run tests", timestamp: 1 });
+    const callMsg = (id: string, command: string) => ({
+      role: "assistant" as const,
+      content: [{ type: "toolCall" as const, id, name: "bash", arguments: { command } }],
+      api: "anthropic-messages" as const,
+      provider: "p",
+      model: "m",
+      usage: {
+        input: 10,
+        output: 10,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 20,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "toolUse" as const,
+      timestamp: 2,
+    });
+    manager.appendMessage(callMsg("f1", "npm test"));
+    manager.appendMessage({
+      role: "toolResult",
+      toolCallId: "f1",
+      toolName: "bash",
+      content: [{ type: "text", text: "error line\n".repeat(120) }],
+      isError: true,
+      timestamp: 3,
+    });
+    manager.appendMessage(callMsg("f2", "echo hello"));
+    manager.appendMessage({
+      role: "toolResult",
+      toolCallId: "f2",
+      toolName: "bash",
+      content: [{ type: "text", text: "hello" }],
+      isError: false,
+      timestamp: 4,
+    });
+    expect(extractFailureLedger(manager.getBranch()).openFailures[0]?.excerpt).toContain(
+      "[... omitted ...]",
+    );
+
+    manager.appendMessage(callMsg("f3", "npm test"));
+    manager.appendMessage({
+      role: "toolResult",
+      toolCallId: "f3",
+      toolName: "bash",
+      content: [{ type: "text", text: "all green" }],
+      isError: false,
+      timestamp: 5,
+    });
+    const cleared = extractFailureLedger(manager.getBranch());
+    expect(cleared.openFailures).toHaveLength(0);
+    expect(cleared.recentPasses).toHaveLength(1);
+
+    const stats = sessionRunStats(manager.getBranch());
+    const prices = modelPrices({ input: 2.76, output: 13.8, cacheRead: 0.14, cacheWrite: 2.76 });
+    expect(
+      fileKeepMaxChars({
+        retouchProbability: 1,
+        remainingRequests: 5,
+        keptTokens: 1000,
+        stats,
+        prices,
+      }),
+    ).toBe(Number.POSITIVE_INFINITY);
+    expect(
+      buildCompactionPreservation({
+        view: buildContextView(manager),
+        branch: manager.getBranch(),
+        modelCost: undefined,
+      }).instructions,
+    ).toContain("by path only");
+  });
+
+  it("skips reducer receipts and error results during auto-aging", () => {
+    const session = new SessionBuilder();
+    session.user("Check receipts");
+    session.turn("typescript", `${REDUCER_RECEIPT_PREFIX}\n${"line\n".repeat(3000)}`);
+    const errTurn = session.assistant("running", [{ name: "typescript", args: {} }]);
+    session.manager.appendMessage({
+      role: "toolResult",
+      toolCallId: errTurn.callIds[0] as string,
+      toolName: "typescript",
+      content: [{ type: "text", text: "err\n".repeat(4000) }],
+      isError: true,
+      timestamp: Date.now(),
+    });
+    session.turn("typescript", "small 1");
+    session.turn("typescript", "small 2");
+    const plan = planAutoAgedResults(
+      buildContextView(session.manager),
+      session.manager.getBranch(),
+      {
+        boundary: "run_end",
+        cache: { state: "cold" },
+      },
+    );
+    expect(plan.agedIds).toEqual([]);
+  });
+
+  it("exercises log reducer verification, fenced JSON, transient retry, and error fallbacks", async () => {
+    expect(isDiagnosticCommand("npm test")).toBe(true);
+    expect(isDiagnosticCommand("ls -la")).toBe(false);
+    expect(deterministicLogFallback("short\nlog")).toBe("short\nlog");
+
+    const log = `${"info ok\n".repeat(80)}FAIL src/a.test.ts\nAssertionError: boom\n`;
+    const hash = sha256(log);
+
+    expect(validateReceipt("not-json", { body: log, sourceSha256: hash, isError: true })).toEqual({
+      ok: false,
+      reason: "invalid-json",
+    });
+    expect(validateReceipt("[]", { body: log, sourceSha256: hash, isError: true })).toEqual({
+      ok: false,
+      reason: "schema-mismatch",
+    });
+    expect(
+      validateReceipt(
+        JSON.stringify({
+          schema: REDUCER_RECEIPT_SCHEMA,
+          source_sha256: hash,
+          status: "failure",
+          uncertain: false,
+          evidence: [],
+        }),
+        { body: log, sourceSha256: hash, isError: true },
+      ),
+    ).toEqual({ ok: false, reason: "empty-failure-evidence" });
+
+    // Markdown-fenced JSON with duplicate quote deduplication + transient 429 retry
+    let calls = 0;
+    const retried = await reduceLogWithModel({
+      body: log,
+      command: "npm test",
+      isError: true,
+      minBytes: 100,
+      sleep: async () => undefined,
+      complete: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("429 rate limit");
+        if (calls === 2) return { stopReason: "error", errorMessage: "503 overloaded", text: "" };
+        return {
+          stopReason: "stop",
+          text:
+            "```json\n" +
+            JSON.stringify({
+              schema: REDUCER_RECEIPT_SCHEMA,
+              source_sha256: hash,
+              status: "failure",
+              uncertain: false,
+              evidence: [
+                { kind: "failure", quote: "AssertionError: boom" },
+                { kind: "failure", quote: "AssertionError: boom" },
+              ],
+            }) +
+            "\n```",
+          usage: { input: 100, output: 40, totalTokens: 140, costTotal: 0.001 },
+        };
+      },
+    });
+    expect(retried.verified).toBe(true);
+    expect(retried.attempts).toBe(3);
+    expect(retried.receipt?.evidence).toHaveLength(1);
+    expect(retried.text).toContain(REDUCER_RECEIPT_PREFIX);
+
+    // Precheck bounds + non-transient failure + stop-reason fallback
+    const tooSmall = await reduceLogWithModel({
+      body: "tiny",
+      command: "npm test",
+      isError: false,
+      complete: async () => ({ stopReason: "stop", text: "" }),
+    });
+    expect(tooSmall.fallbackReason).toBe("below-min-bytes");
+
+    const tooLarge = await reduceLogWithModel({
+      body: log,
+      command: "npm test",
+      isError: false,
+      minBytes: 10,
+      maxChars: 50,
+      complete: async () => ({ stopReason: "stop", text: "" }),
+    });
+    expect(tooLarge.fallbackReason).toBe("over-max-chars");
+
+    const fatalErr = await reduceLogWithModel({
+      body: log,
+      command: "npm test",
+      isError: false,
+      minBytes: 10,
+      complete: async () => {
+        throw new Error("auth failed");
+      },
+    });
+    expect(fatalErr.fallbackReason).toContain("provider-error:");
+
+    const lengthStop = await reduceLogWithModel({
+      body: log,
+      command: "npm test",
+      isError: false,
+      minBytes: 10,
+      complete: async () => ({ stopReason: "length", text: "" }),
+    });
+    expect(lengthStop.fallbackReason).toBe("stop-reason:length");
+
+    // Success receipt (isError=false) + clean non-failure fallback + signal passthrough
+    const okLog = "all checks passed\n".repeat(300);
+    const okHash = sha256(okLog);
+    const okRes = await reduceLogWithModel({
+      body: okLog,
+      command: "npm test",
+      isError: false,
+      minBytes: 100,
+      signal: AbortSignal.timeout(5_000),
+      complete: async () => ({
+        stopReason: "stop",
+        text: JSON.stringify({
+          schema: REDUCER_RECEIPT_SCHEMA,
+          source_sha256: okHash,
+          status: "success",
+          uncertain: false,
+          evidence: [{ kind: "summary", quote: "all checks passed" }],
+        }),
+      }),
+    });
+    expect(okRes.verified).toBe(true);
+    expect(deterministicLogFallback(okLog)).not.toContain("matched failure lines");
+    expect(
+      validateReceipt(
+        JSON.stringify({
+          schema: REDUCER_RECEIPT_SCHEMA,
+          source_sha256: okHash,
+          status: "success",
+          uncertain: false,
+          evidence: [null],
+        }),
+        { body: okLog, sourceSha256: okHash, isError: false },
+      ),
+    ).toEqual({ ok: false, reason: "unverifiable-quote" });
+  });
+
+  it("handles background job listing, clipping, stderr, spawn errors, and malformed restore entries", async () => {
+    expect(clipHeadTail("x".repeat(500), 120)).toContain("chars omitted");
+
+    const bg = new BackgroundJobManager();
+    const withStderr = await bg.runYieldable({
+      program: process.execPath,
+      args: ["-e", 'console.error("err-line-".repeat(20));'],
+      cwd: process.cwd(),
+      yieldAfterMs: 2_000,
+      maxCaptureChars: 50,
+    });
+    expect(withStderr.yielded).toBe(false);
+    expect(withStderr.stderr.length).toBeLessThanOrEqual(50);
+
+    await expect(
+      bg.runYieldable({
+        program: "/nonexistent-binary-pit-test",
+        args: [],
+        cwd: process.cwd(),
+        yieldAfterMs: 2_000,
+      }),
+    ).rejects.toThrow();
+
+    bg.restoreFromBranch([
+      {
+        type: "custom",
+        id: "bad1",
+        parentId: null,
+        timestamp: "",
+        customType: BG_JOB_LAUNCH_TYPE,
+        data: null,
+      } as unknown as SessionEntry,
+      {
+        type: "custom",
+        id: "bad2",
+        parentId: null,
+        timestamp: "",
+        customType: BG_JOB_RESULT_TYPE,
+        data: { jobId: 99 },
+      } as unknown as SessionEntry,
+      {
+        type: "custom",
+        id: "ok1",
+        parentId: null,
+        timestamp: "",
+        customType: BG_JOB_LAUNCH_TYPE,
+        data: { jobId: 5 },
+      } as unknown as SessionEntry,
+    ]);
+    expect(bg.list()).toHaveLength(1);
+    expect(bg.drainCompletedNotices()[0]).toContain("Background job #5 result not captured");
+  });
+
+  it("handles malformed usage, cache-miss carry, symlinked spill directories, and incomplete job results", async () => {
+    const prices = modelPrices({ input: 7.34, output: 36.7, cacheRead: 0.73, cacheWrite: 7.34 });
+    const mixed: SessionEntry[] = [
+      {
+        type: "custom",
+        id: "c0",
+        parentId: null,
+        timestamp: "",
+        customType: "other",
+        data: {},
+      } as unknown as SessionEntry,
+      {
+        type: "message",
+        id: "m0",
+        parentId: "c0",
+        timestamp: "",
+        message: {
+          role: "assistant",
+          content: [],
+          api: "a",
+          provider: "p",
+          model: "m",
+          stopReason: "error",
+          timestamp: 100,
+        },
+      } as unknown as SessionEntry,
+      {
+        type: "message",
+        id: "m1",
+        parentId: "m0",
+        timestamp: "",
+        message: {
+          role: "assistant",
+          content: [{ type: "toolCall", id: "tc", name: "bash", arguments: { other: 1 } }],
+          api: "a",
+          provider: "p",
+          model: "other",
+          usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "stop",
+          timestamp: 200,
+        },
+      } as unknown as SessionEntry,
+      {
+        type: "message",
+        id: "m2",
+        parentId: "m1",
+        timestamp: "",
+        message: {
+          role: "assistant",
+          content: [],
+          api: "a",
+          provider: "p",
+          model: "m",
+          usage: {
+            input: 20_000,
+            output: 100,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 20_100,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "stop",
+          timestamp: 300,
+        },
+      } as unknown as SessionEntry,
+      {
+        type: "message",
+        id: "m3",
+        parentId: "m2",
+        timestamp: "",
+        message: {
+          role: "assistant",
+          content: [],
+          api: "a",
+          provider: "p",
+          model: "m",
+          usage: {
+            input: 25_000,
+            output: 100,
+            cacheRead: 5_000,
+            cacheWrite: 0,
+            totalTokens: 30_100,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "stop",
+          timestamp: 400,
+        },
+      } as unknown as SessionEntry,
+      {
+        type: "message",
+        id: "r-img",
+        parentId: "m3",
+        timestamp: "",
+        message: {
+          role: "toolResult",
+          toolCallId: "tc",
+          toolName: "view",
+          content: [{ type: "image", data: "x", mimeType: "image/png" }],
+          isError: false,
+          timestamp: 450,
+        },
+      } as unknown as SessionEntry,
+    ];
+    // m3 has cacheRead (5k) < basePrefix (20k), triggering write-priced carry
+    expect(carryUsd(mixed, prices)).toBeCloseTo(10_000 * prices.write, 6);
+    expect(observedCacheCold(mixed, { now: 500, modelKey: "p/m" }).cold).toBe(false);
+    expect(sessionRunStats(mixed).meanToolResultChars).toBe(0);
+    expect(extractFailureLedger(mixed).openFailures).toEqual([]);
+  });
+
+  it("handles non-Error reducer failures, symlinked spill directories, and incomplete job results", async () => {
+    // Non-Error throw + fallback carrying prior usage
+    const strErr = await reduceLogWithModel({
+      body: "line\n".repeat(400),
+      command: "npm test",
+      isError: false,
+      minBytes: 10,
+      complete: async () => {
+        throw "raw-string-error";
+      },
+    });
+    expect(strErr.fallbackReason).toBe("provider-error:raw-string-error");
+
+    const usageFallback = await reduceLogWithModel({
+      body: "line\n".repeat(400),
+      command: "npm test",
+      isError: false,
+      minBytes: 10,
+      complete: async () => ({
+        stopReason: "length",
+        text: "",
+        usage: { input: 50, output: 10, totalTokens: 60, costTotal: 0.001 },
+      }),
+    });
+    expect(usageFallback.usage?.totalTokens).toBe(60);
+
+    // Restore completed job with missing optional fields + non-numeric jobId ignored
+    const bg = new BackgroundJobManager();
+    bg.restoreFromBranch([
+      {
+        type: "custom",
+        id: "x0",
+        parentId: null,
+        timestamp: "",
+        customType: BG_JOB_LAUNCH_TYPE,
+        data: { jobId: "nope" },
+      } as unknown as SessionEntry,
+      {
+        type: "custom",
+        id: "x1",
+        parentId: null,
+        timestamp: "",
+        customType: BG_JOB_LAUNCH_TYPE,
+        data: { jobId: 7 },
+      } as unknown as SessionEntry,
+      {
+        type: "custom",
+        id: "x2",
+        parentId: null,
+        timestamp: "",
+        customType: BG_JOB_RESULT_TYPE,
+        data: { jobId: 7 },
+      } as unknown as SessionEntry,
+    ]);
+    expect(bg.drainCompletedNotices()[0]).toContain("exit unknown");
+
+    // Empty spill segment + symlinked parent directory refusal
+    const root = await mkdtemp(join(tmpdir(), "pit-spill-dir-"));
+    try {
+      const realDir = join(root, "real");
+      const linkDir = join(root, "link");
+      await symlink(realDir, linkDir);
+      expect(spillArchivePath({ fileName: "" })).toContain("session");
+      expect(
+        await writeSpillArchive(join(linkDir, "out.json"), { a: 1 }, { createDir: false }),
+      ).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

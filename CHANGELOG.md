@@ -4,6 +4,16 @@ Notable changes to Pit are documented here. GitHub release notes remain the auth
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-17
+
+### Added
+
+- **Model-priced context economics and observed cold-cache detection (`src/context/economics.ts`)**: computes exact prompt-cache rewrite payback ratios from `model.cost` (handling unpriced zero-filled models and implicit-caching models with `cacheWrite: 0`), tracks `carryUsd` ski-rental cost and `sessionRunStats`, infers cold prompt caches from usage telemetry when `promptCache` TTL metadata is absent, and reports the active model's real payback multiplier in context-pressure notices instead of a fixed `15 ×`.
+- **Plan-anchor detection, failure ledger, and priced file keeps (`src/context/anchors.ts`)**: flags the highest-thinking tool-calling turn after the latest user prompt as `planAnchor: true` in `session.outline()`, tracks unresolved failing checks vs. newest passing checks, and computes closed-form verbatim file-keep thresholds (`buildCompactionPreservation`).
+- **Default-on auto-aging for large tool results (`src/context/auto-age.ts`) and session-scoped spill archives (`src/shared/spill-archive.ts`)**: automatically replaces unedited `>10 KB` tool results after 2 full sends with compact head+tail stubs pointing to `session.inspectEntry(id)` at `run_end` or cold-cache boundaries (never busting a warm prompt cache mid-run; opt out with `PIT_AUTO_AGE_RESULTS=0`), and stores truncated result spills under `<session-dir>/pit-spills/<session-id>/` with `0o700`/`0o600` permissions and `O_NOFOLLOW` symlink checks.
+- **Zero-trust verified log reduction (`src/context/log-reducer.ts`)**: delegates noisy build/test logs to a model with thinking-safe `maxTokens` (`16,000`), cache-TTL-bounded transient retries, secret detection, and strict byte-for-byte quote verification (`body.includes(quote)` + `source_sha256` + exit-status checks), falling back deterministically on any mismatch.
+- **Session-durable background yielding (`src/process/background-jobs.ts`)**: yields long-running commands past `yieldAfterMs` into session-journaled background jobs, delivers bounded head+tail completion notices, and flags orphaned jobs as `"result not captured"` across process restarts.
+
 ## [0.40.0] - 2026-12-13
 
 ### Changed

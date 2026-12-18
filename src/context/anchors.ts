@@ -43,9 +43,7 @@ export function findPlanAnchor(view: ContextView): PlanAnchor | undefined {
   for (let i = afterUserIndex + 1; i < view.items.length; i++) {
     const item = view.items[i];
     if (!item || item.role !== "assistant" || item.toolCallIds.length === 0) continue;
-    const message = item.messages[0] as AssistantMessage | undefined;
-    if (!message) continue;
-    const chars = thinkingCharsOf(message);
+    const chars = thinkingCharsOf(item.messages[0] as AssistantMessage);
     if (chars > 0 && (!best || chars >= best.thinkingChars)) {
       best = { item, thinkingChars: chars };
     }
@@ -71,29 +69,21 @@ const CHECK_COMMAND_RE =
   /(?:^|[;&|()\s])(?:npm(?:\s+(?:test|run\s+(?:check|lint|build|typecheck|coverage))|\.(?:test|run)\b)|vitest|pytest|cargo\s+(?:test|check|build)|go\s+test|tsc\b|oxlint\b)/i;
 
 function normalizeCheckKey(toolName: string, args: unknown): string | undefined {
-  if (typeof args !== "object" || args === null) return undefined;
-  const record = args as Record<string, unknown>;
-  const raw =
-    typeof record.command === "string"
-      ? record.command
-      : typeof record.code === "string"
-        ? record.code
-        : undefined;
-  if (!raw) return undefined;
+  const record = args as Record<string, unknown> | null;
+  const raw = typeof record?.command === "string" ? record.command : record?.code;
+  if (typeof raw !== "string") return undefined;
   const match = CHECK_COMMAND_RE.exec(raw);
   if (!match) return undefined;
   return `${toolName}:${match[0].trim().replace(/\s+/g, " ").toLowerCase()}`;
 }
 
 function resultExcerpt(entry: Extract<SessionEntry, { type: "message" }>, maxChars = 600): string {
-  const content = "content" in entry.message ? entry.message.content : undefined;
-  const text = Array.isArray(content)
-    ? content
-        .filter((block): block is { type: "text"; text: string } => block.type === "text")
-        .map((block) => block.text)
-        .join("\n")
-        .trim()
-    : "";
+  const content = (entry.message as { content: Array<{ type: string; text?: string }> }).content;
+  const text = content
+    .filter((block): block is { type: "text"; text: string } => block.type === "text")
+    .map((block) => block.text)
+    .join("\n")
+    .trim();
   if (text.length <= maxChars) return text;
   const half = Math.floor((maxChars - 24) / 2);
   return `${text.slice(0, half)}\n[... omitted ...]\n${text.slice(-half)}`;
@@ -166,7 +156,6 @@ export function fileKeepMaxChars(input: {
     input.keptTokens * input.prices.read + input.stats.medianOutputTokens * input.prices.output;
   const perTokenCarryUsd =
     (1 - p) * (input.prices.write + input.prices.read * Math.max(0, input.remainingRequests));
-  if (perTokenCarryUsd <= 0) return Number.POSITIVE_INFINITY;
   return Math.floor((4 * p * requestUsd) / perTokenCarryUsd);
 }
 
