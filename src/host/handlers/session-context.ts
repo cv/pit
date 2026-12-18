@@ -1,4 +1,12 @@
+import { buildCompactionPreservation } from "../../context/anchors.js";
 import { cacheState } from "../../context/cache-state.js";
+import {
+  carryUsd,
+  modelPrices,
+  observedCacheCold,
+  paybackMultiplier,
+  sessionRunStats,
+} from "../../context/economics.js";
 import {
   INSPECT_LIMITS,
   inspectContextEntry,
@@ -103,5 +111,89 @@ export function createSessionContextHandlers({
         limit: boundedInteger(options.limit, "options.limit", INSPECT_LIMITS.limit),
       });
     },
+    economics: (args) => sessionEconomics(ctx, view(), args),
+  };
+}
+
+function parseEconomicsOptions(raw: unknown) {
+  const options =
+    raw === undefined
+      ? {}
+      : knownKeys(record(raw, "options"), "options", ["remainingRequests", "retouchProbability"]);
+  const remainingRequests =
+    options.remainingRequests === undefined
+      ? undefined
+      : boundedInteger(options.remainingRequests, "options.remainingRequests", {
+          minimum: 0,
+          maximum: 1_000,
+          fallback: 10,
+        });
+  const retouchProbability = options.retouchProbability;
+  if (
+    retouchProbability !== undefined &&
+    (typeof retouchProbability !== "number" ||
+      !Number.isFinite(retouchProbability) ||
+      retouchProbability < 0 ||
+      retouchProbability > 1)
+  ) {
+    throw new Error("options.retouchProbability must be a number between 0 and 1");
+  }
+  return { remainingRequests, retouchProbability };
+}
+
+function sessionEconomics(
+  ctx: SessionContextServices["ctx"],
+  current: ReturnType<typeof buildContextView>,
+  args: unknown[],
+) {
+  const { remainingRequests, retouchProbability } = parseEconomicsOptions(args[0]);
+  const branch = ctx.sessionManager.getBranch();
+  const usage = ctx.getContextUsage();
+  const basis = cacheBasis(ctx.model, current, usage?.tokens);
+  const cache = cacheState(branch, ctx.model);
+  const prices = modelPrices(ctx.model?.cost);
+  const observedCache = observedCacheCold(branch, {
+    ...(ctx.model?.promptCache?.short ? { ttlMs: ctx.model.promptCache.short * 1_000 } : {}),
+    ...(ctx.model ? { modelKey: `${ctx.model.provider}/${ctx.model.id}` } : {}),
+  });
+  const preservation = buildCompactionPreservation({
+    view: current,
+    branch,
+    modelCost: ctx.model?.cost,
+    ...(remainingRequests === undefined ? {} : { remainingRequests }),
+    ...(retouchProbability === undefined ? {} : { retouchProbability }),
+  });
+  return {
+    model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null,
+    cacheMode: basis.mode,
+    cache,
+    observedCache,
+    priced: prices.priced,
+    paybackMultiplier: paybackMultiplier(ctx.model?.cost),
+    carryUsd: Math.round(carryUsd(branch, prices) * 1e6) / 1e6,
+    stats: sessionRunStats(branch),
+    ...(preservation.planAnchor
+      ? {
+          planAnchor: {
+            id: preservation.planAnchor.id,
+            thinkingChars: preservation.planAnchor.thinkingChars,
+            toolCallIds: [...preservation.planAnchor.toolCallIds],
+          },
+        }
+      : {}),
+    openFailures: preservation.openFailures.map(({ entryId, toolName, key, excerpt }) => ({
+      entryId,
+      toolName,
+      key,
+      excerpt,
+    })),
+    recentPasses: preservation.recentPasses.map(({ entryId, toolName, key }) => ({
+      entryId,
+      toolName,
+      key,
+    })),
+    fileKeepMaxChars: Number.isFinite(preservation.fileKeepMaxChars)
+      ? preservation.fileKeepMaxChars
+      : null,
   };
 }

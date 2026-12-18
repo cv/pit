@@ -63,6 +63,7 @@ interface TypeScriptToolServices {
   savedFunctionService: SavedFunctionService;
   functionExecutor: FunctionExecutor;
   toolSelection: PitToolSelection;
+  backgroundJobs: import("../process/background-jobs.js").BackgroundJobManager;
 }
 
 interface TypeScriptToolParams {
@@ -97,20 +98,18 @@ function createExecutionProgress(
   functionActivity: FunctionActivity[],
   timings: ExecutionTimingRecorder,
 ): ExecutionProgressController {
-  return new ExecutionProgressController(
-    update
-      ? (snapshot) =>
-          update({
-            content: [{ type: "text", text: "Running TypeScript…" }],
-            details: {
-              value: undefined,
-              truncated: false,
-              ...snapshot,
-              timings: timings.snapshot(),
-              ...(functionActivity.length > 0 ? { functions: [...functionActivity] } : {}),
-            },
-          })
-      : undefined,
+  if (!update) return new ExecutionProgressController(undefined);
+  return new ExecutionProgressController((snapshot) =>
+    update({
+      content: [{ type: "text", text: "Running TypeScript…" }],
+      details: {
+        value: undefined,
+        truncated: false,
+        ...snapshot,
+        timings: timings.snapshot(),
+        ...(functionActivity.length > 0 ? { functions: [...functionActivity] } : {}),
+      },
+    }),
   );
 }
 
@@ -168,6 +167,7 @@ async function executeSandboxValue({
     completedCalls,
     recoverableCalls: request.recoverableCalls,
     onModelUsage,
+    backgroundJobs: request.backgroundJobs,
   });
   const options = {
     timings,
@@ -272,6 +272,7 @@ async function executeTypeScriptTool(request: TypeScriptToolExecution) {
       value,
       cwd: request.ctx.cwd,
       session: request.ctx.sessionManager,
+      extraNotices: request.backgroundJobs.drainCompletedNotices(),
       ...(preparedFunction.name ? { namedFunction: preparedFunction.name } : {}),
       projectFunction: preparedFunction.projectMetadata !== undefined,
       saveOnly: request.params.saveOnly === true,
@@ -359,9 +360,8 @@ export function registerTypeScriptTool(services: TypeScriptToolServices): void {
     // other providers keep the JSON schema.
     constrainedSampling: { type: "grammar", variants: { openai_lark: PIT_SOURCE_GRAMMAR } },
     // Pi validates the prepared arguments against TOOL_PARAMETERS afterwards.
-    prepareArguments: (args) => {
-      return omitNullArguments(applySourceOptions(args)) as Static<typeof TOOL_PARAMETERS>;
-    },
+    prepareArguments: (args) =>
+      omitNullArguments(applySourceOptions(args)) as Static<typeof TOOL_PARAMETERS>,
     // Pit orchestrates the other tools and must not be callable from them, for example from
     // codemode scripts, which would also hide its declaration in codemode's `only` mode.
     exposure: "model-only",

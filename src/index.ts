@@ -12,6 +12,7 @@ import { registerSavedFunctionFeatures } from "./functions/lifecycle.js";
 import { SavedFunctionService } from "./functions/service.js";
 import { createFunctionState, createFunctionStateCommitQueue } from "./functions/state.js";
 import { createPitToolSelection } from "./functions/tool-loadout.js";
+import { BackgroundJobManager } from "./process/background-jobs.js";
 import { registerContextRenderers } from "./renderers/context-entries.js";
 import { createCodemodeFunctionExecutor } from "./sandbox/codemode-executor.js";
 import { installHostPlatform } from "./shared/host-platform.js";
@@ -35,6 +36,15 @@ export default function pit(pi: ExtensionAPI) {
   const recoveredSources = registerRawCallRecovery(pi);
   registerContextBoundary(pi, contextEdits);
   registerContextRenderers(pi);
+  const backgroundJobs = new BackgroundJobManager({
+    append: (type, data) => pi.appendEntry(type, data),
+  });
+  pi.on("session_start", (_event, ctx) => {
+    backgroundJobs.restoreFromBranch(ctx.sessionManager.getBranch());
+  });
+  pi.on("session_tree", (_event, ctx) => {
+    backgroundJobs.restoreFromBranch(ctx.sessionManager.getBranch());
+  });
   const savedFunctionService = new SavedFunctionService({
     state: functionState,
     commit: commitFunctionState,
@@ -51,5 +61,6 @@ export default function pit(pi: ExtensionAPI) {
     toolSelection,
     contextEdits,
     recoveredSources,
+    backgroundJobs,
   });
 }

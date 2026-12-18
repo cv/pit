@@ -4,6 +4,7 @@ import { boundedIntegerValue } from "../shared/argument-values.js";
 import { boundText, LIMITS, sliceText, type SliceKeep } from "../shared/bounds.js";
 import { terminationError } from "../shared/termination-errors.js";
 import { resolveWorkspacePath } from "../workspace/paths.js";
+import type { BackgroundJobManager } from "./background-jobs.js";
 import { executeStreamingProcess } from "./host.js";
 import type { ProcessResult } from "./results.js";
 
@@ -18,6 +19,7 @@ interface ProcessRequest {
   displayCommand?: string;
   onProgress?: (event: HostShellProgressEvent) => void;
   signal?: AbortSignal;
+  backgroundJobs?: BackgroundJobManager;
 }
 
 interface ProcessRunner {
@@ -27,12 +29,14 @@ interface ProcessRunner {
 export function createProcessRunner(
   pi: Pick<PitHostApi, "exec">,
   defaultCwd: string,
+  backgroundJobs?: BackgroundJobManager,
 ): ProcessRunner {
   return {
     run: (request) =>
       executeHostProcess({
         pi,
         defaultCwd,
+        ...(backgroundJobs ? { backgroundJobs } : {}),
         ...request,
       }),
   };
@@ -45,6 +49,7 @@ interface ProcessSettings {
   budget: { maxBytes: number; maxLines: number };
   keep: SliceKeep;
   timeout: number;
+  yieldAfterMs?: number;
 }
 
 function processSettings(options: Record<string, unknown>, defaultCwd: string): ProcessSettings {
@@ -66,11 +71,20 @@ function processSettings(options: Record<string, unknown>, defaultCwd: string): 
   if (keep !== "head" && keep !== "tail") {
     throw new Error('options.truncate must be "head" or "tail"');
   }
+  const yieldAfterMs =
+    options.yieldAfterMs === undefined
+      ? undefined
+      : boundedIntegerValue(options.yieldAfterMs, "options.yieldAfterMs", {
+          minimum: 10,
+          maximum: 300_000,
+          fallback: 120_000,
+        });
   return {
     cwd,
     budget: { maxBytes, maxLines },
     keep,
     timeout: Number(options.timeoutMs ?? 120_000),
+    ...(yieldAfterMs === undefined ? {} : { yieldAfterMs }),
   };
 }
 
@@ -119,10 +133,39 @@ export async function executeHostProcess({
   displayCommand = formatProcessCommand(program, args),
   onProgress,
   signal,
+  backgroundJobs,
 }: ProcessRequest & { pi: Pick<PitHostApi, "exec">; defaultCwd: string }): Promise<ProcessResult> {
-  const { cwd, budget, keep, timeout } = processSettings(options, defaultCwd);
+  const { cwd, budget, keep, timeout, yieldAfterMs } = processSettings(options, defaultCwd);
   const abort = signal ? { signal } : {};
   onProgress?.({ phase: "start" });
+  if (yieldAfterMs !== undefined && backgroundJobs) {
+    const yielded = await backgroundJobs.runYieldable({
+      program,
+      args,
+      cwd,
+      yieldAfterMs,
+      displayCommand,
+    });
+    const code = yielded.yielded ? 0 : (yielded.code as number);
+    onProgress?.({ phase: "end", code });
+    const stdout = sliceText(yielded.stdout, budget, keep);
+    const stderr = sliceText(yielded.stderr, budget, keep);
+    if (!yielded.yielded && options.raise === true && code !== 0) {
+      throw processFailure(
+        displayCommand,
+        code,
+        stderr.text.trim() || stdout.text.trim(),
+        undefined,
+      );
+    }
+    return {
+      stdout: stdout.text,
+      stderr: stderr.text,
+      code,
+      truncated: stdout.truncated || stderr.truncated,
+      ...(yielded.yielded ? { yielded: true, jobId: yielded.jobId } : {}),
+    };
+  }
   const result = onProgress
     ? await executeStreamingProcess(program, args, {
         cwd,

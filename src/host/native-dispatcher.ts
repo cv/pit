@@ -12,6 +12,7 @@ import {
 import { createFunctionHostHandler } from "../functions/host-handler.js";
 import { isPiToolNamespace } from "../functions/pi-tools.js";
 import type { FunctionState, FunctionStateCommit } from "../functions/state.js";
+import type { BackgroundJobManager } from "../process/background-jobs.js";
 import { createProcessRunner, formatProcessCommand } from "../process/runner.js";
 import type { HostCallHandler } from "../sandbox/dispatcher.js";
 import {
@@ -119,6 +120,8 @@ export interface NativeHostServices {
   confirmProjectWrites?: boolean;
   /** Added to a project promotion's result, such as where the host keeps the new file. */
   projectPromotionNote?: string;
+  /** Session-scoped background job manager for `options.yieldAfterMs` shell commands. */
+  backgroundJobs?: BackgroundJobManager;
 }
 
 interface ProcessCommand {
@@ -137,8 +140,9 @@ function createProcessHostHandlers(input: {
   pi: Pick<PitHostApi, "exec">;
   cwd: string;
   onShellProgress?: (event: ShellProgressEvent) => void;
+  backgroundJobs?: BackgroundJobManager;
 }): ProcessHostHandlers {
-  const processRunner = createProcessRunner(input.pi, input.cwd);
+  const processRunner = createProcessRunner(input.pi, input.cwd, input.backgroundJobs);
   let nextShellProgressId = 1;
   const progressFor = (command: string) => {
     const id = nextShellProgressId++;
@@ -309,6 +313,7 @@ export function createNativeHostDispatcher(
     pi,
     cwd: ctx.cwd,
     ...(onShellProgress ? { onShellProgress } : {}),
+    ...(services.backgroundJobs ? { backgroundJobs: services.backgroundJobs } : {}),
   });
   const shellHandlers = processHandlers.shell;
 

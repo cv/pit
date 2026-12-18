@@ -9,6 +9,7 @@ import {
 } from "../../shared/argument-values.js";
 import { resolveWorkspacePath, workspaceResultPath } from "../../workspace/paths.js";
 import type { ImageCollector } from "../../workspace/view-image.js";
+import { runReduceLogRequest } from "./model-reduce-log.js";
 import type { PiControlServices } from "./services.js";
 
 type Registry = PiControlServices["ctx"]["modelRegistry"];
@@ -20,7 +21,7 @@ type ModelType = "classifier" | "image";
 export type ModelUsage = NonNullable<ClassifierResult["usage"]>;
 
 export interface ModelUsageRecord {
-  kind: ModelType;
+  kind: ModelType | "reducer";
   provider: string;
   model: string;
   usage: ModelUsage;
@@ -300,11 +301,18 @@ export function createModelRequests({
         text: result.output.flatMap((block) => (block.type === "text" ? [block.text] : [])),
       };
     },
+    reduceLog: (args: unknown[], signal: AbortSignal) =>
+      runReduceLogRequest({ ctx, slot, ...(onUsage ? { onUsage } : {}) }, args, signal),
   };
 }
 
 export function isModelRequestMethod(
   method: string,
-): method is "listOfType" | "classify" | "generateImages" {
-  return method === "listOfType" || method === "classify" || method === "generateImages";
+): method is "listOfType" | "classify" | "generateImages" | "reduceLog" {
+  return (
+    method === "listOfType" ||
+    method === "classify" ||
+    method === "generateImages" ||
+    method === "reduceLog"
+  );
 }

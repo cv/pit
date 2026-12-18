@@ -48,6 +48,7 @@ export function createHostDispatcher(services: HostServices): HostCallHandler {
       pi,
       ctx,
       ...(recoverableCalls ? { recoverableCalls } : {}),
+      ...(services.backgroundJobs ? { backgroundJobs: services.backgroundJobs } : {}),
     }),
     ...(toolCalls ? { tools: (call) => callPiTool(toolCalls, call) } : {}),
   });

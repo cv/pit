@@ -83,6 +83,7 @@ export function createDurableRuntimeHandler(
       // A program runs inside a turn, so the conversation is never idle while it asks.
       return { mode: "durable", idle: false, pendingMessages: false };
     }
+    if (method === "jobs") throw new PitDurableUnavailableError("runtime.jobs");
     const toolCallId = string(args[0], "toolCallId");
     const options = args[1] === undefined ? {} : object(args[1], "options");
     const sequence =
