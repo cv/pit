@@ -4,6 +4,13 @@ Notable changes to Pit are documented here. GitHub release notes remain the auth
 
 ## [Unreleased]
 
+## [0.41.3] - 2026-12-17
+
+### Fixed
+
+- Journaled `pit.bg-job-delivered` session entries when `BackgroundJobManager.drainCompletedNotices()` delivers a completion or recovery notice so already-delivered background job notices are not re-emitted after `/reload` or session restore (`src/process/background-jobs.ts`).
+- Restricted `typescript` tool check-ledger detection (`src/context/anchors.ts`) to actual Pit check calls (`npm.test`, `npm.run`, `delivery.validate`, `tests.runTargeted`, or destructured `npm: { test | run }`) so prose strings mentioning `vitest` or `tsc` inside other programs do not pollute `openFailures`.
+
 ## [0.41.2] - 2026-12-17
 
 ### Fixed

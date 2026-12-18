@@ -65,16 +65,25 @@ export interface CheckRecord {
   readonly excerpt: string;
 }
 
-const CHECK_COMMAND_RE =
-  /(?:^|[;&|()\s])(npm(?:\s+(?:test|run\s+(?:check|lint|build|typecheck|coverage))|\.(?:test|run)\b)|vitest|pytest|cargo\s+(?:test|check|build)|go\s+test|tsc\b|oxlint\b)/i;
+const SHELL_CHECK_RE =
+  /(?:^|[;&|()\s])(npm\s+(?:test|run\s+(?:check|lint|build|typecheck|coverage))|vitest|pytest|cargo\s+(?:test|check|build)|go\s+test|tsc\b|oxlint\b)/i;
+const TS_CHECK_RE =
+  /\b(npm\.(?:test|run)|delivery\.validate|tests\.runTargeted)\s*\(|npm\s*:\s*\{[^}]*\b(test|run)\b/;
 
 function normalizeCheckKey(toolName: string, args: unknown): string | undefined {
   const record = args as Record<string, unknown> | null;
-  const raw = typeof record?.command === "string" ? record.command : record?.code;
-  if (typeof raw !== "string") return undefined;
-  const match = CHECK_COMMAND_RE.exec(raw);
-  if (!match) return undefined;
-  return `${toolName}:${(match[1] as string).replace(/\s+/g, " ").toLowerCase()}`;
+  if (typeof record?.command === "string") {
+    const match = SHELL_CHECK_RE.exec(record.command);
+    return match
+      ? `${toolName}:${(match[1] as string).replace(/\s+/g, " ").toLowerCase()}`
+      : undefined;
+  }
+  if (typeof record?.code === "string") {
+    const match = TS_CHECK_RE.exec(record.code);
+    const hit = match?.[1] ?? (match?.[2] ? `npm.${match[2]}` : undefined);
+    return hit ? `${toolName}:${hit.toLowerCase()}` : undefined;
+  }
+  return undefined;
 }
 
 function resultExcerpt(entry: Extract<SessionEntry, { type: "message" }>, maxChars = 600): string {
