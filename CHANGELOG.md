@@ -4,6 +4,13 @@ Notable changes to Pit are documented here. GitHub release notes remain the auth
 
 ## [Unreleased]
 
+## [0.41.2] - 2026-12-17
+
+### Fixed
+
+- Stripped Gemini `__thought__...` base64 suffixes (capped at 80 chars) from `planAnchor.toolCallIds` in `session.economics()` so output stays compact (#446).
+- Captured only the command token in `CHECK_COMMAND_RE` (`src/context/anchors.ts`) so piped commands normalize cleanly in `openFailures` and `recentPasses` (e.g., `typescript:vitest` instead of `typescript:|vitest`) (#446).
+
 ## [0.41.1] - 2026-12-17
 
 ### Added
