@@ -1,5 +1,8 @@
 import { type FormatConfig, format } from "oxfmt";
-import * as ts from "typescript";
+import { ScriptKind } from "typescript/ast";
+import { isExpressionStatement } from "typescript/ast/is";
+
+import { withSourceFile } from "../shared/typescript-compiler.js";
 
 const TOOL_SOURCE_FORMAT: FormatConfig = {
   arrowParens: "always",
@@ -23,25 +26,25 @@ const TOOL_SOURCE_FORMAT: FormatConfig = {
 };
 
 function removeExpressionTerminator(source: string): string {
-  const file = ts.createSourceFile(
-    "pit-tool-call.ts",
+  return withSourceFile(
+    "/pit/tool-call.ts",
     source,
-    ts.ScriptTarget.ES2022,
-    true,
-    ts.ScriptKind.TS,
+    (file) => {
+      const statement = file.statements.length === 1 ? file.statements[0] : undefined;
+      if (!(statement && isExpressionStatement(statement))) {
+        return source;
+      }
+      const trailing = source.slice(statement.expression.end, statement.end);
+      const terminator = trailing.indexOf(";");
+      /* v8 ignore next -- semi=true always terminates a formatted expression statement. */
+      if (terminator < 0) {
+        return source;
+      }
+      const offset = statement.expression.end + terminator;
+      return source.slice(0, offset) + source.slice(offset + 1);
+    },
+    ScriptKind.TS,
   );
-  const statement = file.statements.length === 1 ? file.statements[0] : undefined;
-  if (!(statement && ts.isExpressionStatement(statement))) {
-    return source;
-  }
-  const trailing = source.slice(statement.expression.end, statement.end);
-  const terminator = trailing.indexOf(";");
-  /* v8 ignore next -- semi=true always terminates a formatted expression statement. */
-  if (terminator < 0) {
-    return source;
-  }
-  const offset = statement.expression.end + terminator;
-  return source.slice(0, offset) + source.slice(offset + 1);
 }
 
 const formattingCache = new Map<string, Promise<string>>();

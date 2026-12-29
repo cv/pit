@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 
-import ts from "typescript";
+import { ScriptTarget } from "typescript/ast";
+import { ModuleKind } from "typescript/sync";
 import { describe, expect, it, vi } from "vitest";
 
+import { getTypeScriptApi } from "../../src/shared/typescript-compiler.js";
 import { skipWithoutJq } from "../helpers/jq.js";
 import { loadWorkflowFunction, processResult } from "../helpers/workflow-function.js";
 
@@ -65,8 +67,8 @@ function harness(
       },
     };
     const markers: string[] = [];
-    const compiled = ts.transpileModule(source, {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    const compiled = getTypeScriptApi().transpileModule(source, {
+      compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.CommonJS },
     }).outputText;
     runInNewContext(compiled, {
       module,

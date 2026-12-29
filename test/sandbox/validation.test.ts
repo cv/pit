@@ -1,7 +1,9 @@
-import * as ts from "typescript";
+import type { RootedFilePath } from "typescript/ast";
 import { describe, expect, it } from "vitest";
 
 import { formatDiagnostic, validateTypeScript } from "../../src/sandbox/validation.js";
+import { clearValidationCache } from "../../src/sandbox/validation.js";
+import { closeTypeScriptApi } from "../../src/shared/typescript-compiler.js";
 
 describe("validateTypeScript", () => {
   it("reports a saved definition's type errors once, at the program location", () => {
@@ -101,41 +103,42 @@ describe("validateTypeScript", () => {
   it("formats global and non-program diagnostics", () => {
     expect(
       formatDiagnostic({
-        category: ts.DiagnosticCategory.Error,
+        category: 1,
         code: 1,
-        messageText: "global error",
-        file: undefined,
-        start: undefined,
-        length: undefined,
+        text: "global error",
+        pos: 0,
+        end: 0,
       }),
     ).toBe("global error");
 
-    const file = ts.createSourceFile("/other.ts", "bad", ts.ScriptTarget.ES2022);
     expect(
-      formatDiagnostic({
-        category: ts.DiagnosticCategory.Error,
-        code: 2,
-        messageText: "file error",
-        file,
-        start: 0,
-        length: 3,
-      }),
+      formatDiagnostic(
+        {
+          category: 1,
+          code: 2,
+          text: "file error",
+          fileName: "/other.ts" as RootedFilePath,
+          pos: 0,
+          end: 3,
+          startPosition: { line: 0, character: 0 },
+        },
+        new Map([["/other.ts", "bad"]]),
+      ),
     ).toBe("/other.ts:1:1 file error\n  bad\n  ^");
 
-    const missingLineFile = {
-      fileName: "/missing.ts",
-      text: "bad",
-      getLineAndCharacterOfPosition: () => ({ line: 4, character: 2 }),
-    } as unknown as ts.SourceFile;
     expect(
-      formatDiagnostic({
-        category: ts.DiagnosticCategory.Error,
-        code: 3,
-        messageText: "missing line",
-        file: missingLineFile,
-        start: 0,
-        length: 1,
-      }),
+      formatDiagnostic(
+        {
+          category: 1,
+          code: 3,
+          text: "missing line",
+          fileName: "/missing.ts" as RootedFilePath,
+          pos: 0,
+          end: 1,
+          startPosition: { line: 4, character: 2 },
+        },
+        new Map([["/missing.ts", "bad"]]),
+      ),
     ).toBe("/missing.ts:5:3 missing line");
   });
 
@@ -256,5 +259,17 @@ describe("validateTypeScript", () => {
     }
     for (const expected of includes) expect(message).toContain(expected);
     for (const unexpected of excludes) expect(message).not.toContain(unexpected);
+  });
+
+  it("lazily restarts the TypeScript 7 compiler after closeTypeScriptApi()", () => {
+    validateTypeScript("async ({ workspace: { stat } }) => stat('package.json')");
+    closeTypeScriptApi();
+    clearValidationCache();
+    expect(() =>
+      validateTypeScript("async ({ workspace: { stat } }) => stat('package.json')"),
+    ).not.toThrow();
+    expect(() => validateTypeScript("async ({ workspace: { bogus } }) => bogus()")).toThrow(
+      /Property 'bogus' does not exist/,
+    );
   });
 });

@@ -1,7 +1,15 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 
-import ts from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import {
+  isCallExpression,
+  isExportDeclaration,
+  isImportDeclaration,
+  isNoSubstitutionTemplateLiteral,
+  isStringLiteral,
+} from "typescript/ast/is";
+import { API } from "typescript/sync";
 
 const ROOT = resolve("src");
 const MAX_ROOT_SOURCE_FILES = 5;
@@ -27,17 +35,49 @@ function importedTarget(file, specifier, files) {
   return candidates.find((candidate) => files.has(candidate));
 }
 
+function moduleSpecifiers(api, file) {
+  const specifiers = [];
+  const retained = api.createSourceFile(file, readFileSync(file, "utf8"));
+  try {
+    const visit = (node) => {
+      if ((isImportDeclaration(node) || isExportDeclaration(node)) && node.moduleSpecifier) {
+        if (
+          isStringLiteral(node.moduleSpecifier) ||
+          isNoSubstitutionTemplateLiteral(node.moduleSpecifier)
+        )
+          specifiers.push(node.moduleSpecifier.text);
+      } else if (
+        isCallExpression(node) &&
+        node.expression.kind === SyntaxKind.ImportKeyword &&
+        node.arguments[0] &&
+        (isStringLiteral(node.arguments[0]) || isNoSubstitutionTemplateLiteral(node.arguments[0]))
+      ) {
+        specifiers.push(node.arguments[0].text);
+      }
+      node.forEachChild(visit);
+    };
+    visit(retained.sourceFile);
+  } finally {
+    retained.dispose();
+  }
+  return specifiers;
+}
+
 function importGraph(files) {
   const available = new Set(files);
-  return new Map(
-    files.map((file) => {
-      const imports = ts.preProcessFile(readFileSync(file, "utf8")).importedFiles;
-      const targets = imports
-        .map(({ fileName }) => importedTarget(file, fileName, available))
-        .filter((target) => target !== undefined);
-      return [file, [...new Set(targets)]];
-    }),
-  );
+  const api = new API();
+  try {
+    return new Map(
+      files.map((file) => {
+        const targets = moduleSpecifiers(api, file)
+          .map((specifier) => importedTarget(file, specifier, available))
+          .filter((target) => target !== undefined);
+        return [file, [...new Set(targets)]];
+      }),
+    );
+  } finally {
+    api.close();
+  }
 }
 
 function cyclicComponents(graph) {

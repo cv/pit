@@ -1,7 +1,10 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 
-import ts from "typescript";
+import { ScriptTarget } from "typescript/ast";
+import { ModuleKind } from "typescript/sync";
+
+import { getTypeScriptApi } from "../../src/shared/typescript-compiler.js";
 
 // Execute trusted repository source with ordinary injected fakes. The resource tests
 // separately validate contextual types and load the complete saved-function graph.
@@ -11,8 +14,8 @@ export async function loadWorkflowFunction(id: string) {
   const name = segments.at(-1) ?? id;
   const path = `.pi/functions/${segments.join("/")}.ts`;
   const source = await mutated(path, await readFile(path, "utf8"));
-  const { outputText } = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  const { outputText } = getTypeScriptApi().transpileModule(source, {
+    compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.None },
   });
   return runInNewContext(`${outputText}\n${name}`, { setTimeout, Date }) as (
     dependencies: Record<string, unknown>,

@@ -4,6 +4,20 @@ Notable changes to Pit are documented here. GitHub release notes remain the auth
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-29
+
+### Changed
+
+- **Breaking:** Pit supports **Pi 1.12.0** (up from 1.10.0), pinning `@earendil-works/pi-codemode`, `@earendil-works/pi-coding-agent`, `@earendil-works/pi-durable`, `@earendil-works/pi-tui`, `@earendil-works/pi-ai`, and `@earendil-works/chord` to `1.12.0`. Update Pi to 1.12.0 with this release (also clears the `semver` ReDoS advisory in `pi-coding-agent` 1.10.0 and enables Pi 1.11+ `models.json` classifier/image declarations).
+- Migrated Pit's compiler, AST analysis, transpilation, and repo audit scripts from TypeScript 6's classic JS API to **TypeScript 7.1.2**'s native compiler API (`typescript/sync`, `typescript/fs`, `typescript/ast`, `typescript/ast/is`, `typescript/proto`):
+  - Added a shared lazy native `API` client (`src/shared/typescript-compiler.ts`) with guaranteed `RetainedSourceFile` lease disposal (`withSourceFile`) and clean shutdown on Pi's `session_shutdown` event (`src/index.ts`).
+  - Rewrote sandbox type-checking (`src/sandbox/validation.ts`, `src/sandbox/validation-diagnostics.ts`) to reuse a cached base `Snapshot` (`createFileSystemWithLib`) overlaid with thin `createFileSystemLayer` updates (`ensurePrograms: true`) and single-round-trip `api.batch(...)` diagnostic queries, bringing uncached validation down to ~2–3 ms.
+  - Migrated `src/sandbox/transpile.ts`, `src/sandbox/injection-hints.ts`, `src/functions/source.ts`, `src/functions/dependencies.ts`, `src/functions/command-source.ts`, `src/tool/source-formatter.ts`, `scripts/check-structure.mjs`, and `scripts/audit-code-size.mjs`.
+
+### Added
+
+- Implemented Pi 1.11/1.12's `ToolDefinition.directCallError` on the `typescript` tool (`pitDirectCallError` in `src/functions/tool-loadout.ts`, wired in `src/tool/typescript.ts`): when a model directly calls a Pit-hidden built-in (`read`, `edit`, `write`, `grep`, `find`, `ls`, `bash`, `powershell`) or a wrapped Pi/MCP tool (`tools.*`), Pit returns the exact `typescript` injection hint instead of `Tool <name> not found`, while returning `undefined` for declared, allowed, direct MCP, and mid-turn `tool_search`-loaded tools.
+
 ## [0.42.1] - 2026-12-29
 
 ### Changed

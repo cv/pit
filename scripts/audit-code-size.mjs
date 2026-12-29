@@ -1,7 +1,30 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { extname, join, relative } from "node:path";
 
-import ts from "typescript";
+import { SyntaxKind } from "typescript/ast";
+import {
+  isArrowFunction,
+  isBinaryExpression,
+  isCallExpression,
+  isCaseClause,
+  isCatchClause,
+  isConditionalExpression,
+  isConstructorDeclaration,
+  isDoStatement,
+  isForInStatement,
+  isForOfStatement,
+  isForStatement,
+  isFunctionDeclaration,
+  isFunctionExpression,
+  isGetAccessorDeclaration,
+  isIfStatement,
+  isMethodDeclaration,
+  isSetAccessorDeclaration,
+  isStringLiteral,
+  isVariableDeclaration,
+  isWhileStatement,
+} from "typescript/ast/is";
+import { API } from "typescript/sync";
 
 const ROOTS = ["src", "test", "scripts"];
 const THRESHOLDS = {
@@ -34,13 +57,13 @@ function sourceFiles() {
 
 function isFunction(node) {
   return (
-    ts.isFunctionDeclaration(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isArrowFunction(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isConstructorDeclaration(node) ||
-    ts.isGetAccessorDeclaration(node) ||
-    ts.isSetAccessorDeclaration(node)
+    isFunctionDeclaration(node) ||
+    isMethodDeclaration(node) ||
+    isArrowFunction(node) ||
+    isFunctionExpression(node) ||
+    isConstructorDeclaration(node) ||
+    isGetAccessorDeclaration(node) ||
+    isSetAccessorDeclaration(node)
   );
 }
 
@@ -49,12 +72,12 @@ function functionName(node, sourceFile) {
     return node.name.getText(sourceFile);
   }
   const parent = node.parent;
-  if (parent && ts.isVariableDeclaration(parent)) {
+  if (parent && isVariableDeclaration(parent)) {
     return parent.name.getText(sourceFile);
   }
-  if (parent && ts.isCallExpression(parent)) {
+  if (parent && isCallExpression(parent)) {
     const first = parent.arguments[0];
-    if (first && ts.isStringLiteral(first)) {
+    if (first && isStringLiteral(first)) {
       return `${parent.expression.getText(sourceFile)}: ${first.text}`;
     }
     return `${parent.expression.getText(sourceFile)} callback`;
@@ -66,29 +89,29 @@ function branchComplexity(node) {
   let score = 1;
   const visit = (current) => {
     if (
-      ts.isIfStatement(current) ||
-      ts.isForStatement(current) ||
-      ts.isForInStatement(current) ||
-      ts.isForOfStatement(current) ||
-      ts.isWhileStatement(current) ||
-      ts.isDoStatement(current) ||
-      ts.isCaseClause(current) ||
-      ts.isCatchClause(current) ||
-      ts.isConditionalExpression(current)
+      isIfStatement(current) ||
+      isForStatement(current) ||
+      isForInStatement(current) ||
+      isForOfStatement(current) ||
+      isWhileStatement(current) ||
+      isDoStatement(current) ||
+      isCaseClause(current) ||
+      isCatchClause(current) ||
+      isConditionalExpression(current)
     ) {
       score++;
     }
     if (
-      ts.isBinaryExpression(current) &&
+      isBinaryExpression(current) &&
       [
-        ts.SyntaxKind.AmpersandAmpersandToken,
-        ts.SyntaxKind.BarBarToken,
-        ts.SyntaxKind.QuestionQuestionToken,
+        SyntaxKind.AmpersandAmpersandToken,
+        SyntaxKind.BarBarToken,
+        SyntaxKind.QuestionQuestionToken,
       ].includes(current.operatorToken.kind)
     ) {
       score++;
     }
-    ts.forEachChild(current, visit);
+    current.forEachChild(visit);
   };
   if (node.body) {
     visit(node.body);
@@ -98,34 +121,45 @@ function branchComplexity(node) {
 
 export function auditProject() {
   const findings = [];
-  for (const file of sourceFiles()) {
-    const text = readFileSync(file, "utf8");
-    const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-    const fileLines = text.split(LINE_BREAK).length;
-    if (file.startsWith("src/") && fileLines > THRESHOLDS.sourceFileLines) {
-      findings.push({ kind: "source-file", file, name: "", lines: fileLines, score: 0 });
-    }
-    const visit = (node) => {
-      if (isFunction(node)) {
-        const start = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
-        const end = sourceFile.getLineAndCharacterOfPosition(node.end).line + 1;
-        const lines = end - start + 1;
-        const score = branchComplexity(node);
-        const name = functionName(node, sourceFile);
-        const isTestCase = file.startsWith("test/") && TEST_CASE_NAME.test(name);
-        if (file.startsWith("src/") && lines > THRESHOLDS.sourceFunctionLines) {
-          findings.push({ kind: "source-function", file, name, lines, score });
+  const api = new API();
+  try {
+    for (const file of sourceFiles()) {
+      const text = readFileSync(file, "utf8");
+      const retained = api.createSourceFile(`/${file}`, text);
+      try {
+        const sourceFile = retained.sourceFile;
+        const fileLines = text.split(LINE_BREAK).length;
+        if (file.startsWith("src/") && fileLines > THRESHOLDS.sourceFileLines) {
+          findings.push({ kind: "source-file", file, name: "", lines: fileLines, score: 0 });
         }
-        if (isTestCase && lines > THRESHOLDS.testCaseLines) {
-          findings.push({ kind: "test-case", file, name, lines, score });
-        }
-        if (file.startsWith("src/") && score > THRESHOLDS.complexity) {
-          findings.push({ kind: "complexity", file, name, lines, score });
-        }
+        const visit = (node) => {
+          if (isFunction(node)) {
+            const start =
+              sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+            const end = sourceFile.getLineAndCharacterOfPosition(node.end).line + 1;
+            const lines = end - start + 1;
+            const score = branchComplexity(node);
+            const name = functionName(node, sourceFile);
+            const isTestCase = file.startsWith("test/") && TEST_CASE_NAME.test(name);
+            if (file.startsWith("src/") && lines > THRESHOLDS.sourceFunctionLines) {
+              findings.push({ kind: "source-function", file, name, lines, score });
+            }
+            if (isTestCase && lines > THRESHOLDS.testCaseLines) {
+              findings.push({ kind: "test-case", file, name, lines, score });
+            }
+            if (file.startsWith("src/") && score > THRESHOLDS.complexity) {
+              findings.push({ kind: "complexity", file, name, lines, score });
+            }
+          }
+          node.forEachChild(visit);
+        };
+        visit(sourceFile);
+      } finally {
+        retained.dispose();
       }
-      ts.forEachChild(node, visit);
-    };
-    visit(sourceFile);
+    }
+  } finally {
+    api.close();
   }
   return findings
     .sort(

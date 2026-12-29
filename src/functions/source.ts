@@ -1,37 +1,69 @@
-import * as ts from "typescript";
+import {
+  type Expression,
+  type FunctionDeclaration,
+  type FunctionLikeDeclaration,
+  getJSDocTags,
+  type JSDoc,
+  type JSDocComment,
+  type NodeArray,
+  ScriptKind,
+  type SourceFile,
+  SyntaxKind,
+  type TypeNode,
+  type VariableStatement,
+} from "typescript/ast";
+import {
+  isArrowFunction,
+  isFunctionDeclaration,
+  isFunctionExpression,
+  isJSDocParameterTag,
+  isLiteralTypeNode,
+  isNoSubstitutionTemplateLiteral,
+  isParenthesizedExpression,
+  isParenthesizedTypeNode,
+  isStringLiteral,
+  isTemplateLiteralTypeNode,
+  isTypeReferenceNode,
+  isUnionTypeNode,
+} from "typescript/ast/is";
+
+import { withSourceFile } from "../shared/typescript-compiler.js";
 
 const SIGNATURE_WHITESPACE = /\s+/g;
 const JSDOC_PARAGRAPH_SEPARATOR = /\r?\n\s*\r?\n/;
 const JSDOC_PARAMETER_PREFIX = /^-\s*/;
 
-function submissionExpression(source: string): ts.Expression | undefined {
-  const file = ts.createSourceFile(
+function withSubmissionExpression<T>(
+  source: string,
+  visit: (expression: Expression | undefined, file: SourceFile) => T,
+): T {
+  return withSourceFile(
     "/pit/submission.ts",
     `const __pit_submission = (${source});`,
-    ts.ScriptTarget.ES2022,
-    true,
-    ts.ScriptKind.TS,
+    (file) => {
+      const statement = file.statements[0] as VariableStatement;
+      let expression = statement.declarationList.declarations[0]?.initializer;
+      while (expression && isParenthesizedExpression(expression)) {
+        expression = expression.expression;
+      }
+      return visit(expression, file);
+    },
+    ScriptKind.TS,
   );
-  const statement = file.statements[0] as ts.VariableStatement;
-  let expression = statement.declarationList.declarations[0]?.initializer;
-  while (expression && ts.isParenthesizedExpression(expression)) {
-    expression = expression.expression;
-  }
-  return expression;
 }
 
-function admitsString(type: ts.TypeNode): boolean {
-  if (ts.isParenthesizedTypeNode(type)) return admitsString(type.type);
-  if (ts.isUnionTypeNode(type)) return type.types.some(admitsString);
-  if (ts.isLiteralTypeNode(type)) {
-    return ts.isStringLiteral(type.literal) || ts.isNoSubstitutionTemplateLiteral(type.literal);
+function admitsString(type: TypeNode, file: SourceFile): boolean {
+  if (isParenthesizedTypeNode(type)) return admitsString(type.type, file);
+  if (isUnionTypeNode(type)) return type.types.some((member) => admitsString(member, file));
+  if (isLiteralTypeNode(type)) {
+    return isStringLiteral(type.literal) || isNoSubstitutionTemplateLiteral(type.literal);
   }
-  if (ts.isTypeReferenceNode(type)) return type.typeName.getText() === "String";
+  if (isTypeReferenceNode(type)) return type.typeName.getText(file) === "String";
   return (
-    ts.isTemplateLiteralTypeNode(type) ||
-    type.kind === ts.SyntaxKind.StringKeyword ||
-    type.kind === ts.SyntaxKind.AnyKeyword ||
-    type.kind === ts.SyntaxKind.UnknownKeyword
+    isTemplateLiteralTypeNode(type) ||
+    type.kind === SyntaxKind.StringKeyword ||
+    type.kind === SyntaxKind.AnyKeyword ||
+    type.kind === SyntaxKind.UnknownKeyword
   );
 }
 
@@ -40,26 +72,27 @@ function admitsString(type: ts.TypeNode): boolean {
  * the program has no annotated second parameter.
  */
 export function programInputAdmitsString(source: string): boolean | undefined {
-  const expression = submissionExpression(source);
-  if (!(expression && (ts.isArrowFunction(expression) || ts.isFunctionExpression(expression)))) {
-    return;
-  }
-  const type = expression.parameters[1]?.type;
-  return type ? admitsString(type) : undefined;
+  return withSubmissionExpression(source, (expression, file) => {
+    if (!(expression && (isArrowFunction(expression) || isFunctionExpression(expression)))) {
+      return;
+    }
+    const type = expression.parameters[1]?.type;
+    return type ? admitsString(type, file) : undefined;
+  });
 }
 
 export function isProgramExpression(source: string): boolean {
-  const expression = submissionExpression(source);
-  return Boolean(
-    expression && (ts.isArrowFunction(expression) || ts.isFunctionExpression(expression)),
+  return withSubmissionExpression(source, (expression) =>
+    Boolean(expression && (isArrowFunction(expression) || isFunctionExpression(expression))),
   );
 }
 
 export function getNamedFunctionName(source: string): string | undefined {
-  const expression = submissionExpression(source);
-  return expression && ts.isFunctionExpression(expression) && expression.name
-    ? expression.name.text
-    : undefined;
+  return withSubmissionExpression(source, (expression) =>
+    expression && isFunctionExpression(expression) && expression.name
+      ? expression.name.text
+      : undefined,
+  );
 }
 
 export interface PersistentFunctionParameter {
@@ -76,7 +109,7 @@ export interface PersistentFunctionMetadata {
 
 export type PersistentFunctionMetadataRegistry = Map<string, PersistentFunctionMetadata>;
 
-function jsDocText(value: string | ts.NodeArray<ts.JSDocComment> | undefined): string {
+function jsDocText(value: string | NodeArray<JSDocComment> | undefined, file: SourceFile): string {
   if (typeof value === "string") {
     return value;
   }
@@ -84,21 +117,25 @@ function jsDocText(value: string | ts.NodeArray<ts.JSDocComment> | undefined): s
     return "";
   }
   return value
-    .map((part) => (part.kind === ts.SyntaxKind.JSDocText ? part.text : part.getText()))
+    .map((part) => (part.kind === SyntaxKind.JSDocText ? part.text : part.getText(file)))
     .join("");
 }
 
-function functionCallSignature(name: string, declaration: ts.FunctionLikeDeclaration): string {
+function functionCallSignature(
+  name: string,
+  declaration: FunctionLikeDeclaration,
+  file: SourceFile,
+): string {
   const parameters = declaration.parameters.slice(1).map((parameter) => {
     const optional = parameter.questionToken || parameter.initializer ? "?" : "";
     const rest = parameter.dotDotDotToken ? "..." : "";
-    const type = (parameter.type?.getText() ?? "unknown").replace(SIGNATURE_WHITESPACE, " ");
-    return `${rest}${parameter.name.getText()}${optional}: ${type}`;
+    const type = (parameter.type?.getText(file) ?? "unknown").replace(SIGNATURE_WHITESPACE, " ");
+    return `${rest}${parameter.name.getText(file)}${optional}: ${type}`;
   });
   const generics = declaration.typeParameters?.length
-    ? `<${declaration.typeParameters.map((parameter) => parameter.getText()).join(", ")}>`
+    ? `<${declaration.typeParameters.map((parameter) => parameter.getText(file)).join(", ")}>`
     : "";
-  const result = declaration.type ? `: ${declaration.type.getText()}` : "";
+  const result = declaration.type ? `: ${declaration.type.getText(file)}` : "";
   return `${name}${generics}(${parameters.join(", ")})${result}`.replace(SIGNATURE_WHITESPACE, " ");
 }
 
@@ -156,24 +193,24 @@ function replaceJsDocSummary(block: string, summary: string): string {
  * paragraphs and tags, and is returned unchanged when its summary already matches.
  */
 export function withPersistentSummary(source: string, summary: string): string {
-  const file = ts.createSourceFile(
+  return withSourceFile(
     "/pit/promotion.ts",
     source,
-    ts.ScriptTarget.ES2022,
-    true,
-    ts.ScriptKind.TS,
-  );
-  const declaration = file.statements[0];
-  const doc =
-    declaration && ts.isFunctionDeclaration(declaration)
-      ? (declaration as ts.FunctionDeclaration & { jsDoc?: ts.JSDoc[] }).jsDoc?.at(-1)
-      : undefined;
-  if (!doc) return `/** ${summary} */\n${source}`;
-  const start = doc.getStart(file);
-  return (
-    source.slice(0, start) +
-    replaceJsDocSummary(source.slice(start, doc.end), summary) +
-    source.slice(doc.end)
+    (file) => {
+      const declaration = file.statements[0];
+      const doc =
+        declaration && isFunctionDeclaration(declaration)
+          ? (declaration as FunctionDeclaration & { jsDoc?: JSDoc[] }).jsDoc?.at(-1)
+          : undefined;
+      if (!doc) return `/** ${summary} */\n${source}`;
+      const start = doc.getStart(file);
+      return (
+        source.slice(0, start) +
+        replaceJsDocSummary(source.slice(start, doc.end), summary) +
+        source.slice(doc.end)
+      );
+    },
+    ScriptKind.TS,
   );
 }
 
@@ -181,71 +218,77 @@ export function getPersistentFunctionMetadata(
   source: string,
   id?: string,
 ): PersistentFunctionMetadata | undefined {
-  const file = ts.createSourceFile(
+  return withSourceFile(
     "/pit/persistent-function.ts",
     source,
-    ts.ScriptTarget.ES2022,
-    true,
-    ts.ScriptKind.TS,
-  );
-  if (file.statements.length !== 1) {
-    return;
-  }
-  const declaration = file.statements[0];
-  if (!(declaration && ts.isFunctionDeclaration(declaration) && declaration.name)) {
-    return;
-  }
-
-  const docs = (declaration as ts.FunctionDeclaration & { jsDoc?: ts.JSDoc[] }).jsDoc ?? [];
-  const summary =
-    docs
-      .map((doc) => jsDocText(doc.comment).trim().split(JSDOC_PARAGRAPH_SEPARATOR, 1)[0] as string)
-      .find(Boolean) ?? "";
-  if (!summary) {
-    throw new Error("persistent functions require a JSDoc summary");
-  }
-
-  const parameters = ts
-    .getJSDocTags(declaration)
-    .filter(ts.isJSDocParameterTag)
-    .map((tag) => {
-      const description = jsDocText(tag.comment).trim().replace(JSDOC_PARAMETER_PREFIX, "");
-      const parameter: PersistentFunctionParameter = { name: tag.name.getText(file) };
-      if (description) {
-        parameter.description = description;
+    (file) => {
+      if (file.statements.length !== 1) {
+        return;
       }
-      return parameter;
-    });
-  return {
-    name: id ?? declaration.name.text,
-    signature: functionCallSignature(id ?? declaration.name.text, declaration),
-    summary,
-    parameters,
-  };
+      const declaration = file.statements[0];
+      if (!(declaration && isFunctionDeclaration(declaration) && declaration.name)) {
+        return;
+      }
+
+      const docs = (declaration as FunctionDeclaration & { jsDoc?: JSDoc[] }).jsDoc ?? [];
+      const summary =
+        docs
+          .map(
+            (doc) =>
+              jsDocText(doc.comment, file).trim().split(JSDOC_PARAGRAPH_SEPARATOR, 1)[0] as string,
+          )
+          .find(Boolean) ?? "";
+      if (!summary) {
+        throw new Error("persistent functions require a JSDoc summary");
+      }
+
+      const parameters = getJSDocTags(declaration)
+        .filter(isJSDocParameterTag)
+        .map((tag) => {
+          const description = jsDocText(tag.comment, file)
+            .trim()
+            .replace(JSDOC_PARAMETER_PREFIX, "");
+          const parameter: PersistentFunctionParameter = { name: tag.name.getText(file) };
+          if (description) {
+            parameter.description = description;
+          }
+          return parameter;
+        });
+      return {
+        name: id ?? declaration.name.text,
+        signature: functionCallSignature(id ?? declaration.name.text, declaration, file),
+        summary,
+        parameters,
+      };
+    },
+    ScriptKind.TS,
+  );
 }
 
 export function getSavedFunctionCallSignature(source: string, id?: string): string | undefined {
-  const expression = submissionExpression(source);
-  if (!(expression && ts.isFunctionExpression(expression) && expression.name)) {
-    return;
-  }
-  return functionCallSignature(id ?? expression.name.text, expression);
+  return withSubmissionExpression(source, (expression, file) => {
+    if (!(expression && isFunctionExpression(expression) && expression.name)) {
+      return;
+    }
+    return functionCallSignature(id ?? expression.name.text, expression, file);
+  });
 }
 
 export function getFunctionTypeParameters(source: string): {
   declaration: string;
   arguments: string;
 } {
-  const expression = submissionExpression(source);
-  if (
-    !expression ||
-    !(ts.isFunctionExpression(expression) || ts.isArrowFunction(expression)) ||
-    !expression.typeParameters?.length
-  ) {
-    return { declaration: "", arguments: "" };
-  }
-  return {
-    declaration: `<${expression.typeParameters.map((parameter) => parameter.getText()).join(", ")}>`,
-    arguments: `<${expression.typeParameters.map((parameter) => parameter.name.text).join(", ")}>`,
-  };
+  return withSubmissionExpression(source, (expression, file) => {
+    if (
+      !expression ||
+      !(isFunctionExpression(expression) || isArrowFunction(expression)) ||
+      !expression.typeParameters?.length
+    ) {
+      return { declaration: "", arguments: "" };
+    }
+    return {
+      declaration: `<${expression.typeParameters.map((parameter) => parameter.getText(file)).join(", ")}>`,
+      arguments: `<${expression.typeParameters.map((parameter) => parameter.name.text).join(", ")}>`,
+    };
+  });
 }
