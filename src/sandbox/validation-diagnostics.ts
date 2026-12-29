@@ -1,4 +1,6 @@
-import * as ts from "typescript";
+import type { SourceFile } from "typescript/ast";
+import type { Diagnostic } from "typescript/proto";
+import { type API, flattenDiagnosticMessage, type Program } from "typescript/sync";
 
 import { injectionHint, MAX_INJECTION_HINTS, unresolvedInjections } from "./injection-hints.js";
 
@@ -24,19 +26,23 @@ const LIST_ENTRIES_HINT =
 const PARAMS_WITHOUT_INPUT =
   "params was provided, but the program declares no input parameter. Declare one after the dependencies, as in async ({ shell: { exec } }, input: { path: string }) => …, or omit params.";
 
-export function formatDiagnostic(diagnostic: ts.Diagnostic): string {
-  const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
-  if (!diagnostic.file || diagnostic.start === undefined) {
+export function formatDiagnostic(
+  diagnostic: Diagnostic,
+  sources: ReadonlyMap<string, string> = new Map(),
+): string {
+  const message = flattenDiagnosticMessage(diagnostic, "\n");
+  if (!(diagnostic.fileName && diagnostic.startPosition)) {
     return message;
   }
-  const position = diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start);
+  const sourceText = sources.get(diagnostic.fileName);
+  const position = diagnostic.startPosition;
   const location =
-    diagnostic.file.fileName === PROGRAM_FILE
+    diagnostic.fileName === PROGRAM_FILE
       ? `${Math.max(1, position.line)}:${position.character + 1}`
       : // Submitted source starts on line two of the wrapper, so its one-based
         // line number is equal to the wrapper's zero-based line number.
-        `${diagnostic.file.fileName}:${position.line + 1}:${position.character + 1}`;
-  const sourceLine = diagnostic.file.text.split("\n")[position.line];
+        `${diagnostic.fileName}:${position.line + 1}:${position.character + 1}`;
+  const sourceLine = sourceText?.split("\n")[position.line];
   if (sourceLine === undefined) {
     return `${location} ${message}`;
   }
@@ -44,16 +50,16 @@ export function formatDiagnostic(diagnostic: ts.Diagnostic): string {
   return `${location} ${message}\n  ${sourceLine}\n  ${caret}`;
 }
 
-export function programDiagnostics(program: ts.Program): readonly ts.Diagnostic[] {
-  const syntactic = program.getSyntacticDiagnostics();
+/** Fetches syntactic, program, global, and semantic diagnostics in a single batched IPC round trip. */
+export function programDiagnostics(api: API, program: Program): readonly Diagnostic[] {
+  const [syntactic, programDiags, globalDiags, semantic] = api.batch(
+    program.getSyntacticDiagnostics.gen(),
+    program.getProgramDiagnostics.gen(),
+    program.getGlobalDiagnostics.gen(),
+    program.getSemanticDiagnostics.gen(),
+  );
   const diagnostics =
-    syntactic.length > 0
-      ? syntactic
-      : [
-          ...program.getOptionsDiagnostics(),
-          ...program.getGlobalDiagnostics(),
-          ...program.getSemanticDiagnostics(),
-        ];
+    syntactic.length > 0 ? syntactic : [...programDiags, ...globalDiags, ...semantic];
   return diagnostics.filter((diagnostic) => !IGNORED_DIAGNOSTIC_CODES.has(diagnostic.code));
 }
 
@@ -62,36 +68,37 @@ export function programDiagnostics(program: ts.Program): readonly ts.Diagnostic[
  * as its signature copy: the code, message, and source text from the error to the end of its line.
  * The copy's first line carries a prefix, so columns differ; the remaining text does not.
  */
-function sourceErrorKey(diagnostic: ts.Diagnostic, file: ts.SourceFile): string {
-  // TypeScript positions every diagnostic it reports in a source file.
-  const position = file.getLineAndCharacterOfPosition(diagnostic.start as number);
-  const rest = (file.text.split("\n")[position.line] as string).slice(position.character);
-  return `${diagnostic.code}\0${ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n")}\0${rest.trimEnd()}`;
+function sourceErrorKey(diagnostic: Diagnostic, sourceText: string): string {
+  // TypeScript 7 supplies startPosition on every file diagnostic.
+  const position = diagnostic.startPosition as { line: number; character: number };
+  const rest = (sourceText.split("\n")[position.line] as string).slice(position.character);
+  return `${diagnostic.code}\0${flattenDiagnosticMessage(diagnostic, "\n")}\0${rest.trimEnd()}`;
 }
 
 /** Signature diagnostics that repeat a program diagnostic add nothing and name an internal file. */
-function withoutSignatureRepeats(diagnostics: readonly ts.Diagnostic[]): ts.Diagnostic[] {
+function withoutSignatureRepeats(
+  diagnostics: readonly Diagnostic[],
+  sources: ReadonlyMap<string, string>,
+): Diagnostic[] {
+  const programText = sources.get(PROGRAM_FILE) as string;
+  const signaturesText = sources.get(SIGNATURES_FILE) as string;
   const programErrors = new Set(
     diagnostics.flatMap((diagnostic) =>
-      diagnostic.file?.fileName === PROGRAM_FILE
-        ? [sourceErrorKey(diagnostic, diagnostic.file)]
-        : [],
+      diagnostic.fileName === PROGRAM_FILE ? [sourceErrorKey(diagnostic, programText)] : [],
     ),
   );
   return diagnostics.filter(
     (diagnostic) =>
-      diagnostic.file?.fileName !== SIGNATURES_FILE ||
-      !programErrors.has(sourceErrorKey(diagnostic, diagnostic.file)),
+      diagnostic.fileName !== SIGNATURES_FILE ||
+      !programErrors.has(sourceErrorKey(diagnostic, signaturesText)),
   );
 }
 
 /** The params check's arity error for a program that declares no input parameter. */
-export function isMissingInput(diagnostic: ts.Diagnostic): boolean {
+export function isMissingInput(diagnostic: Diagnostic): boolean {
   return (
     diagnostic.code === 2554 &&
-    /^Expected [01] arguments?, but got 2\.$/.test(
-      ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
-    )
+    /^Expected [01] arguments?, but got 2\.$/.test(flattenDiagnosticMessage(diagnostic, "\n"))
   );
 }
 
@@ -99,33 +106,38 @@ export function isMissingInput(diagnostic: ts.Diagnostic): boolean {
  * Describes an error on the generated `program(dependencies, params)` call in terms of params:
  * its source line is the wrapper's, not the submission's, so it gets no location or excerpt.
  */
-function paramsDiagnostic(diagnostic: ts.Diagnostic): string {
+function paramsDiagnostic(diagnostic: Diagnostic): string {
   if (isMissingInput(diagnostic)) return PARAMS_WITHOUT_INPUT;
-  const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+  const message = flattenDiagnosticMessage(diagnostic, "\n");
   return `params could not be passed as the program's input, its second parameter:\n  ${message.replaceAll("\n", "\n  ")}`;
 }
 
 export function validationError(
-  diagnostics: readonly ts.Diagnostic[],
+  diagnostics: readonly Diagnostic[],
   names: readonly string[],
-  onParams: (diagnostic: ts.Diagnostic) => boolean = () => false,
+  context: {
+    sources: ReadonlyMap<string, string>;
+    programSourceFile?: SourceFile | undefined;
+    onParams: (diagnostic: Diagnostic) => boolean;
+  },
 ): string {
+  const { sources, programSourceFile, onParams } = context;
   const unique = [
     ...new Map(
-      withoutSignatureRepeats(diagnostics).map((diagnostic) => [
-        `${diagnostic.code}:${diagnostic.file?.fileName}:${diagnostic.start}:${ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n")}`,
+      withoutSignatureRepeats(diagnostics, sources).map((diagnostic) => [
+        `${diagnostic.code}:${diagnostic.fileName}:${diagnostic.pos}:${flattenDiagnosticMessage(diagnostic, "\n")}`,
         diagnostic,
       ]),
     ).values(),
   ];
   const displayed = unique.slice(0, MAX_DIAGNOSTICS);
   const messages = displayed.map((diagnostic) =>
-    onParams(diagnostic) ? paramsDiagnostic(diagnostic) : formatDiagnostic(diagnostic),
+    onParams(diagnostic) ? paramsDiagnostic(diagnostic) : formatDiagnostic(diagnostic, sources),
   );
   const omitted = unique.length - displayed.length;
   const flattened = diagnostics.map((diagnostic) => ({
     diagnostic,
-    message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
+    message: flattenDiagnosticMessage(diagnostic, "\n"),
   }));
   const savedFunctionHint = flattened.some(
     ({ diagnostic, message }) =>
@@ -160,7 +172,9 @@ export function validationError(
     : "";
   const injectionHints = [
     ...new Set(
-      diagnostics.flatMap((diagnostic) => unresolvedInjections(diagnostic, names, PROGRAM_FILE)),
+      diagnostics.flatMap((diagnostic) =>
+        unresolvedInjections(diagnostic, names, PROGRAM_FILE, programSourceFile),
+      ),
     ),
   ]
     .slice(0, MAX_INJECTION_HINTS)

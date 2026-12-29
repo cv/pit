@@ -15,7 +15,7 @@ import type { FunctionActivity } from "../functions/core.js";
 import type { PiToolCatalog } from "../functions/pi-tools.js";
 import type { PreparedSavedFunctionExecution, SavedFunctionService } from "../functions/service.js";
 import type { FunctionState, FunctionStateCommit } from "../functions/state.js";
-import type { PitToolSelection } from "../functions/tool-loadout.js";
+import { pitDirectCallError, type PitToolSelection } from "../functions/tool-loadout.js";
 import { piToolReach } from "../functions/tool-reach.js";
 import { createHostDispatcher } from "../host/dispatcher.js";
 import { combineModelUsage, type ModelUsageRecord } from "../host/handlers/model-requests.js";
@@ -356,20 +356,20 @@ export function registerTypeScriptTool(services: TypeScriptToolServices): void {
     promptSnippet: PROMPT_SNIPPET,
     promptGuidelines: [...PROMPT_GUIDELINES],
     parameters: TOOL_PARAMETERS,
-    // Grammar-capable providers send the program as raw text instead of a JSON-escaped string;
-    // other providers keep the JSON schema.
+    // Grammar-capable providers send raw text; other providers keep the JSON schema.
     constrainedSampling: { type: "grammar", variants: { openai_lark: PIT_SOURCE_GRAMMAR } },
     // Pi validates the prepared arguments against TOOL_PARAMETERS afterwards.
     prepareArguments: (args) =>
       omitNullArguments(applySourceOptions(args)) as Static<typeof TOOL_PARAMETERS>,
-    // Pit orchestrates the other tools and must not be callable from them, for example from
-    // codemode scripts, which would also hide its declaration in codemode's `only` mode.
+    // Pit orchestrates other tools and must not be callable from them (e.g. codemode).
     exposure: "model-only",
     prepareLoadout: (loadout) =>
       prepareTypeScriptLoadout(
         { pi, functionState, toolSelection: services.toolSelection },
         loadout,
       ),
+    directCallError: (toolName, loadout) =>
+      pitDirectCallError(toolName, loadout, services.toolSelection),
     // Pi's MCP extension waits for the servers a program's tools belong to before it runs.
     reachesTools: (input) =>
       piToolReach(input.code, [functionState.user, functionState.project, functionState.session]),

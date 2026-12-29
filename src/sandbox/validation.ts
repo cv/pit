@@ -1,7 +1,15 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import * as ts from "typescript";
+import { ScriptTarget } from "typescript/ast";
+import { createFileSystemLayer, createFileSystemWithLib } from "typescript/fs";
+import type { Diagnostic, ProjectId } from "typescript/proto";
+import {
+  type CompilerOptions,
+  ModuleKind,
+  ModuleResolutionKind,
+  type Snapshot,
+} from "typescript/sync";
 
 import {
   functionRegistry,
@@ -15,6 +23,7 @@ import {
   type ResolvedFunctionGraph,
 } from "../functions/resolved-graph.js";
 import { isProgramExpression } from "../functions/source.js";
+import { getTypeScriptApi, onTypeScriptApiClose } from "../shared/typescript-compiler.js";
 import { SANDBOX_GLOBALS } from "./contract.js";
 import { functionTypeModel } from "./function-types.js";
 import {
@@ -48,38 +57,68 @@ interface ValidatedSource {
 const validationCache = new Map<string, ValidatedSource>();
 let validationCacheHits = 0;
 
-// TypeScript's library declarations don't change while Pit runs. Parsing them is most of a
-// validation's cost, so each one is parsed once and shared by every program. Every program
-// uses the same compiler options, so the file name alone identifies a parse.
-const libraryFiles = new Map<string, ts.SourceFile | undefined>();
-
-function librarySourceFile(
-  host: ts.CompilerHost,
-  fileName: string,
-  languageVersion: ts.ScriptTarget | ts.CreateSourceFileOptions,
-  onError: ((message: string) => void) | undefined,
-): ts.SourceFile | undefined {
-  if (!libraryFiles.has(fileName)) {
-    libraryFiles.set(fileName, host.getSourceFile(fileName, languageVersion, onError));
-  }
-  return libraryFiles.get(fileName);
-}
-
-// The global contract and sandbox globals are fixed too, so they get one cached file; each
-// program's model and tool declarations go in a second file that merges with it.
+// The global contract and sandbox globals are fixed, so one TypeScript 7 base Snapshot holds
+// lib.es2022.d.ts and CONTRACT_SOURCE once. Each uncached validation applies a thin filesystem
+// layer over that snapshot (`ensurePrograms: true`) so lib + global-contract are never reparsed.
 const CONTRACT_SOURCE =
   GLOBAL_CONTRACT.replace("interface PitDependencies {", "interface PitGlobalFunctions {") +
   SANDBOX_GLOBALS;
-let contractFile: ts.SourceFile | undefined;
 
-function contractSourceFile(): ts.SourceFile {
-  contractFile ??= ts.createSourceFile(
-    CONTRACT_FILE,
-    CONTRACT_SOURCE,
-    ts.ScriptTarget.ES2022,
-    true,
-  );
-  return contractFile;
+interface BaseValidationSnapshot {
+  snapshot: Snapshot;
+  projectId: ProjectId;
+}
+
+let baseValidationSnapshot: BaseValidationSnapshot | undefined;
+
+onTypeScriptApiClose(() => {
+  const current = baseValidationSnapshot;
+  baseValidationSnapshot = undefined;
+  if (current && !current.snapshot.isDisposed()) {
+    current.snapshot.dispose();
+  }
+});
+
+const COMPILER_OPTIONS: CompilerOptions = {
+  target: ScriptTarget.ES2022,
+  module: ModuleKind.ESNext,
+  moduleResolution: ModuleResolutionKind.Bundler,
+  lib: ["lib.es2022.d.ts"],
+  types: [],
+  strict: true,
+  noImplicitAny: true,
+  useUnknownInCatchVariables: false,
+  noEmit: true,
+  skipLibCheck: true,
+};
+
+function getBaseSnapshot(): BaseValidationSnapshot {
+  if (baseValidationSnapshot && !baseValidationSnapshot.snapshot.isDisposed()) {
+    return baseValidationSnapshot;
+  }
+  const api = getTypeScriptApi();
+  const snapshot = api.createSnapshot({
+    fileSystem: createFileSystemWithLib([
+      [CONTRACT_FILE, CONTRACT_SOURCE],
+      [DECLARATIONS_FILE, ""],
+      [SIGNATURES_FILE, ""],
+      [PROGRAM_FILE, ""],
+    ]),
+    createPrograms: [
+      {
+        rootFiles: [CONTRACT_FILE, DECLARATIONS_FILE, SIGNATURES_FILE, PROGRAM_FILE],
+        compilerOptions: COMPILER_OPTIONS,
+      },
+    ],
+  });
+  const project = snapshot.getProjects()[0];
+  /* v8 ignore next -- createPrograms always initializes the synthetic project. */
+  if (!project) {
+    snapshot.dispose();
+    throw new Error("TypeScript 7 failed to initialize validation snapshot");
+  }
+  baseValidationSnapshot = { snapshot, projectId: project.id };
+  return baseValidationSnapshot;
 }
 
 function cacheSet(key: string, value: ValidatedSource): void {
@@ -136,19 +175,6 @@ export function validateSandboxTypeScript(
   return graph;
 }
 
-const COMPILER_OPTIONS: ts.CompilerOptions = {
-  target: ts.ScriptTarget.ES2022,
-  module: ts.ModuleKind.ESNext,
-  moduleResolution: ts.ModuleResolutionKind.Bundler,
-  lib: ["lib.es2022.d.ts"],
-  types: [],
-  strict: true,
-  noImplicitAny: true,
-  useUnknownInCatchVariables: false,
-  noEmit: true,
-  skipLibCheck: true,
-};
-
 /** Wraps a submission so the checker sees its value checked against the program contract. */
 function wrapProgram(
   source: string,
@@ -163,38 +189,6 @@ function wrapProgram(
       ? ""
       : `program({} as ${options.rootDependencies}, ${options.input});\n`;
   return `const program = (\n${source}\n ) satisfies ${rootType};\nvoid program;\n${invocation}`;
-}
-
-/** Creates a program over the in-memory contract, declarations, signatures, and submission. */
-function compileProgram(files: {
-  declarations: string;
-  program: string;
-  signatures: string;
-}): ts.Program {
-  const baseHost = ts.createCompilerHost(COMPILER_OPTIONS, true);
-  const sources = new Map([
-    [CONTRACT_FILE, CONTRACT_SOURCE],
-    [DECLARATIONS_FILE, files.declarations],
-    [PROGRAM_FILE, files.program],
-    [SIGNATURES_FILE, files.signatures],
-  ]);
-  const host: ts.CompilerHost = {
-    ...baseHost,
-    fileExists: (fileName) => sources.has(fileName) || baseHost.fileExists(fileName),
-    readFile: (fileName) => sources.get(fileName) ?? baseHost.readFile(fileName),
-    getSourceFile: (fileName, languageVersion, onError) => {
-      if (fileName === CONTRACT_FILE) return contractSourceFile();
-      const contents = sources.get(fileName);
-      return contents === undefined
-        ? librarySourceFile(baseHost, fileName, languageVersion, onError)
-        : ts.createSourceFile(fileName, contents, languageVersion, true);
-    },
-  };
-  return ts.createProgram(
-    [CONTRACT_FILE, DECLARATIONS_FILE, SIGNATURES_FILE, PROGRAM_FILE],
-    COMPILER_OPTIONS,
-    host,
-  );
 }
 
 function validationCacheKey(parts: {
@@ -229,16 +223,51 @@ function checkCompiledProgram(input: {
   const { declarations, programText, signatures, names, inputSource } = input;
   // The params check is the wrapper's last line, after the submitted source.
   const paramsStart = programText.lastIndexOf("\nprogram({} as ") + 1;
-  const onParams = (diagnostic: ts.Diagnostic) =>
+  const onParams = (diagnostic: Diagnostic) =>
     inputSource !== undefined &&
-    diagnostic.file?.fileName === PROGRAM_FILE &&
-    (diagnostic.start ?? -1) >= paramsStart;
-  const program = compileProgram({ declarations, program: programText, signatures });
-  const diagnostics = programDiagnostics(program).filter(
-    (diagnostic) =>
-      !(EMPTY_INPUTS.has(inputSource ?? "") && onParams(diagnostic) && isMissingInput(diagnostic)),
-  );
-  return diagnostics.length > 0 ? validationError(diagnostics, names, onParams) : undefined;
+    diagnostic.fileName === PROGRAM_FILE &&
+    diagnostic.pos >= paramsStart;
+  const api = getTypeScriptApi();
+  const base = getBaseSnapshot();
+  const snapshot = base.snapshot.update({
+    fileSystem: createFileSystemLayer([
+      [DECLARATIONS_FILE, declarations],
+      [SIGNATURES_FILE, signatures],
+      [PROGRAM_FILE, programText],
+    ]),
+    ensurePrograms: true,
+  });
+  try {
+    const program = snapshot.getProgram(base.projectId);
+    /* v8 ignore next -- update with ensurePrograms preserves the base synthetic project. */
+    if (!program) {
+      throw new Error("TypeScript 7 validation snapshot lost its synthetic project");
+    }
+    const diagnostics = programDiagnostics(api, program).filter(
+      (diagnostic) =>
+        !(
+          EMPTY_INPUTS.has(inputSource ?? "") &&
+          onParams(diagnostic) &&
+          isMissingInput(diagnostic)
+        ),
+    );
+    if (diagnostics.length === 0) return undefined;
+    const sources = new Map([
+      [CONTRACT_FILE, CONTRACT_SOURCE],
+      [DECLARATIONS_FILE, declarations],
+      [SIGNATURES_FILE, signatures],
+      [PROGRAM_FILE, programText],
+    ]);
+    const needsProgramAst = diagnostics.some(
+      (diagnostic) =>
+        diagnostic.fileName === PROGRAM_FILE &&
+        (diagnostic.code === 2339 || diagnostic.code === 2551),
+    );
+    const programSourceFile = needsProgramAst ? program.getSourceFile(PROGRAM_FILE) : undefined;
+    return validationError(diagnostics, names, { sources, programSourceFile, onParams });
+  } finally {
+    snapshot.dispose();
+  }
 }
 
 function validateSource(

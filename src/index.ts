@@ -16,6 +16,7 @@ import { BackgroundJobManager } from "./process/background-jobs.js";
 import { registerContextRenderers } from "./renderers/context-entries.js";
 import { createCodemodeFunctionExecutor } from "./sandbox/codemode-executor.js";
 import { installHostPlatform } from "./shared/host-platform.js";
+import { closeTypeScriptApi } from "./shared/typescript-compiler.js";
 import { registerRawCallRecovery } from "./tool/raw-call-recovery.js";
 import { registerTypeScriptTool } from "./tool/typescript.js";
 
@@ -44,6 +45,9 @@ export default function pit(pi: ExtensionAPI) {
   });
   pi.on("session_tree", (_event, ctx) => {
     backgroundJobs.restoreFromBranch(ctx.sessionManager.getBranch());
+  });
+  pi.on("session_shutdown", () => {
+    closeTypeScriptApi();
   });
   const savedFunctionService = new SavedFunctionService({
     state: functionState,

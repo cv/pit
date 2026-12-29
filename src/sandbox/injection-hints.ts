@@ -2,7 +2,21 @@
  * Hints for injected functions a program names but the session doesn't define: close names, and
  * what a namespace provides. Validation errors append them to unresolved-name diagnostics.
  */
-import * as ts from "typescript";
+import type {
+  BindingElement,
+  BindingName,
+  Node,
+  SignatureDeclaration,
+  SourceFile,
+} from "typescript/ast";
+import {
+  isArrowFunction,
+  isFunctionDeclaration,
+  isFunctionExpression,
+  isObjectBindingPattern,
+} from "typescript/ast/is";
+import type { Diagnostic } from "typescript/proto";
+import { flattenDiagnosticMessage } from "typescript/sync";
 
 /** Most unresolved injections a validation error names hints for. */
 export const MAX_INJECTION_HINTS = 3;
@@ -30,33 +44,32 @@ function editDistance(left: string, right: string): number {
 }
 
 /** The program's own function: the first function-like node in the wrapped program file. */
-function programFunction(file: ts.SourceFile): ts.SignatureDeclaration | undefined {
-  let found: ts.SignatureDeclaration | undefined;
-  const visit = (node: ts.Node): void => {
+function programFunction(file: SourceFile): SignatureDeclaration | undefined {
+  let found: SignatureDeclaration | undefined;
+  const visit = (node: Node): void => {
     if (found) return;
-    if (
-      ts.isArrowFunction(node) ||
-      ts.isFunctionExpression(node) ||
-      ts.isFunctionDeclaration(node)
-    ) {
+    if (isArrowFunction(node) || isFunctionExpression(node) || isFunctionDeclaration(node)) {
       found = node;
       return;
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(file);
   return found;
 }
 
 /** A binding key's name: a quoted key names the same injection; a computed one matches none. */
-function keyText(element: ts.BindingElement): string {
-  return (element.propertyName ?? element.name).getText().replace(/^(["'])(.*)\1$/, "$2");
+function keyText(element: BindingElement, file: SourceFile): string {
+  const key = element.propertyName ?? element.name;
+  return key ? key.getText(file).replace(/^(["'])(.*)\1$/, "$2") : "";
 }
 
 /** Every dotted path a binding pattern destructures down to its leaves, such as `tests.find`. */
-function leafPaths(name: ts.BindingName, path: string[]): string[] {
-  if (!ts.isObjectBindingPattern(name)) return [path.join(".")];
-  return name.elements.flatMap((element) => leafPaths(element.name, [...path, keyText(element)]));
+function leafPaths(name: BindingName, path: string[], file: SourceFile): string[] {
+  if (!isObjectBindingPattern(name)) return [path.join(".")];
+  return name.elements.flatMap((element) =>
+    element.name ? leafPaths(element.name, [...path, keyText(element, file)], file) : [],
+  );
 }
 
 /**
@@ -65,16 +78,20 @@ function leafPaths(name: ts.BindingName, path: string[]): string[] {
  * destructured from it.
  */
 function injectionPaths(
-  name: ts.BindingName,
+  name: BindingName,
   position: number,
+  file: SourceFile,
   path: string[] = [],
 ): string[] | undefined {
-  if (!ts.isObjectBindingPattern(name)) return undefined;
+  if (!isObjectBindingPattern(name)) return undefined;
   for (const element of name.elements) {
     const key = element.propertyName ?? element.name;
-    const here = [...path, keyText(element)];
-    if (position >= key.getStart() && position < key.end) return leafPaths(element.name, here);
-    const inner = injectionPaths(element.name, position, here);
+    if (!(key && element.name)) continue;
+    const here = [...path, keyText(element, file)];
+    if (position >= key.getStart(file) && position < key.end) {
+      return leafPaths(element.name, here, file);
+    }
+    const inner = injectionPaths(element.name, position, file, here);
     if (inner) return inner;
   }
   return undefined;
@@ -86,20 +103,22 @@ function injectionPaths(
  * program computes are not injection errors.
  */
 export function unresolvedInjections(
-  diagnostic: ts.Diagnostic,
+  diagnostic: Diagnostic,
   names: readonly string[],
   programFile: string,
+  programSourceFile: SourceFile | undefined,
 ): string[] {
-  const file = diagnostic.file;
-  if (file?.fileName !== programFile || diagnostic.start === undefined) return [];
+  if (diagnostic.fileName !== programFile || diagnostic.pos === undefined) return [];
   if (diagnostic.code === 2304) {
-    const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+    const message = flattenDiagnosticMessage(diagnostic, "\n");
     /* v8 ignore next -- TS2304 always reads "Cannot find name 'x'." */
     return /^Cannot find name '([^']+)'/.exec(message)?.slice(1) ?? [];
   }
-  if (diagnostic.code !== 2339 && diagnostic.code !== 2551) return [];
-  const parameter = programFunction(file)?.parameters[0];
-  const paths = parameter ? (injectionPaths(parameter.name, diagnostic.start) ?? []) : [];
+  if ((diagnostic.code !== 2339 && diagnostic.code !== 2551) || !programSourceFile) return [];
+  const parameter = programFunction(programSourceFile)?.parameters[0];
+  const paths = parameter
+    ? (injectionPaths(parameter.name, diagnostic.pos, programSourceFile) ?? [])
+    : [];
   // Destructured functions that exist are fine; only the rest are unresolved.
   return paths.filter((path) => !names.includes(path));
 }

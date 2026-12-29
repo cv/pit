@@ -331,4 +331,65 @@ describe("allowed tool exceptions", () => {
     beforeAgentStart({ systemPrompt: "Base", systemPromptOptions: { sections: allowedSections } });
     expect(allowedSections.codemode).toBe("Namespaces of tools scripts can call");
   });
+
+  it.each<{
+    name: string;
+    config: unknown;
+    toolName: string;
+    expected: unknown;
+  }>([
+    {
+      name: "hidden built-in read tool",
+      config: {},
+      toolName: "read",
+      expected: expect.stringContaining("({ workspace: { read } }) => read(...)"),
+    },
+    {
+      name: "hidden extension tool wrapped under tools.*",
+      config: {},
+      toolName: "helper",
+      expected: expect.stringContaining("({ tools: { helper } }) => helper(args)"),
+    },
+    {
+      name: "unloaded codemode MCP tool wrapped under tools.*",
+      config: {},
+      toolName: "mcp__docs__listed",
+      expected: expect.stringContaining(
+        "({ tools: { mcp__docs__listed } }) => mcp__docs__listed(args)",
+      ),
+    },
+    {
+      name: "allowed tool declared directly",
+      config: { allowedTools: ["goal_*"] },
+      toolName: "goal_complete",
+      expected: undefined,
+    },
+    {
+      name: "direct MCP tool declared directly",
+      config: {},
+      toolName: "mcp__docs__search",
+      expected: undefined,
+    },
+    {
+      name: "deferred tool already activated mid-turn",
+      config: {},
+      toolName: "mcp__docs__loaded",
+      expected: undefined,
+    },
+    {
+      name: "unknown unregistered tool",
+      config: {},
+      toolName: "no_such_tool",
+      expected: undefined,
+    },
+  ])("directCallError answers for $name", async ({ config, toolName, expected }) => {
+    await configure(config);
+    await sessionStart({}, context());
+    const base = loadout(declaredTools);
+    const current: ToolLoadout = {
+      ...base,
+      declared: base.declared.filter(({ name }) => name !== "mcp__docs__listed"),
+    };
+    expect(tool.directCallError?.(toolName, current)).toEqual(expected);
+  });
 });

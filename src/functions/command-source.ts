@@ -1,18 +1,20 @@
 import { readFileSync } from "node:fs";
 
-import ts from "typescript";
+import { isImportDeclaration } from "typescript/ast/is";
 
+import { withSourceFile } from "../shared/typescript-compiler.js";
 import { defineGlobalSourceFunction, type GlobalFunctionInput } from "./global-definition.js";
 
 // Package-owned pure modules, embedded as local declarations in inspectable source functions.
 // No module is executed on the host. Dependencies on host effects are injected normally.
 function declarations(path: string): string {
   const source = readFileSync(new URL(path, import.meta.url), "utf8");
-  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
-  return file.statements
-    .filter((statement) => !ts.isImportDeclaration(statement))
-    .map((statement) => statement.getText(file).replace(/^export /, ""))
-    .join("\n");
+  return withSourceFile(path, source, (file) =>
+    file.statements
+      .filter((statement) => !isImportDeclaration(statement))
+      .map((statement) => statement.getText(file).replace(/^export /, ""))
+      .join("\n"),
+  );
 }
 
 const argumentSource = declarations("../shared/argument-values.ts");
