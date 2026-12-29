@@ -4,6 +4,13 @@ Notable changes to Pit are documented here. GitHub release notes remain the auth
 
 ## [Unreleased]
 
+## [0.42.1] - 2026-12-29
+
+### Changed
+
+- Updated `oxfmt` from `0.79.0` to `0.85.0` and `oxlint` from `1.94.0` to `1.100.0` (both released after `oxc-project/oxc#31845` restored baseline x86-64 Linux builds, resolving #420), and removed the obsolete `0.80.0`–`0.82.0` / `1.95.0`–`1.97.0` Dependabot ignore rules from `.github/dependabot.yml`.
+- Updated `actions/create-github-app-token` from `3.4.0` to `3.5.0` in `.github/workflows/pi-assistant.yml`.
+
 ## [0.42.0] - 2026-12-29
 
 ### Added
