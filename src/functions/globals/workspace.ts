@@ -45,22 +45,54 @@ read(
   options?: { failure?: "fail-fast" | "settled" },
 ): Promise<{
   results: Array<
-    | { kind: "read"; index: number; ok: true; value: PitReadResult }
-    | { kind: "read"; index: number; ok: false; value?: undefined; error: string }
+    | { kind: "read"; index: number; file: string; ok: true; value: PitReadResult }
+    | { kind: "read"; index: number; file: string; ok: false; value?: undefined; error: string }
+  >;
+}>;
+batch(
+  operations: PitBatchRangeReadOperation[],
+  options?: { failure?: "fail-fast" | "settled" },
+): Promise<{
+  results: Array<
+    | { kind: "read"; index: number; file: string; ok: true; value: PitRangeReadResult }
+    | { kind: "read"; index: number; file: string; ok: false; value?: undefined; error: string }
+  >;
+}>;
+batch(
+  operations: Array<PitBatchReadOperation | PitBatchRangeReadOperation>,
+  options?: { failure?: "fail-fast" | "settled" },
+): Promise<{
+  results: Array<
+    | {
+        kind: "read";
+        index: number;
+        file: string;
+        ok: true;
+        value: PitReadResult | PitRangeReadResult;
+      }
+    | { kind: "read"; index: number; file: string; ok: false; value?: undefined; error: string }
   >;
 }>;
 batch(
   operations: PitBatchEditOperation[],
-): Promise<{ results: Array<{ kind: "edit"; index: number; ok: true; value: PitEditResult }> }>;
+): Promise<{
+  results: Array<{ kind: "edit"; index: number; file: string; ok: true; value: PitEditResult }>;
+}>;
 batch(operations: PitBatchOperation[]): Promise<{
   results: Array<
-    | { kind: "read"; index: number; ok: true; value: PitReadResult }
-    | { kind: "read"; index: number; ok: false; value?: undefined; error: string }
-    | { kind: "edit"; index: number; ok: true; value: PitEditResult }
+    | {
+        kind: "read";
+        index: number;
+        file: string;
+        ok: true;
+        value: PitReadResult | PitRangeReadResult;
+      }
+    | { kind: "read"; index: number; file: string; ok: false; value?: undefined; error: string }
+    | { kind: "edit"; index: number; file: string; ok: true; value: PitEditResult }
   >;
 }>;`,
     documentation:
-      'workspace.batch runs homogeneous reads [{ kind: "read", file, options? }], optionally with { failure?: "fail-fast" | "settled" }, or edits [{ kind: "edit", file, changes: { revision, changes } }] without options; both return ordered { results }',
+      'workspace.batch runs homogeneous reads [{ kind: "read", file, options? }], optionally with { failure?: "fail-fast" | "settled" }, or edits [{ kind: "edit", file, changes: { revision, changes } }] without options; both return ordered { results: Array<{ index, file, ok, value?, error? }> }',
     minimumArguments: 1,
     maximumArguments: 2,
   }),
@@ -68,7 +100,7 @@ batch(operations: PitBatchOperation[]): Promise<{
     summary: "List workspace entries",
     resultRenderer: "list",
     declaration: "list(path?: string): Promise<PitWorkspaceEntry[]>;",
-    documentation: "workspace.list(path?)",
+    documentation: "workspace.list(path?) -> Array<{ name, type }>",
     minimumArguments: 0,
     maximumArguments: 1,
   }),

@@ -66,7 +66,9 @@ describe("emitted Pit prompt", () => {
     // title only through the program's leading // @pit: line.
     // #375 raised it for planning each step's calls into one round trip.
     // #383 raised it for npm.ci, the Git branch and sync methods, and the batch edit shape.
-    expect(size.fixed.characters).toBeLessThanOrEqual(6_280);
+    // v0.42.0 raised it for batch result shape, list() array return, flat gh methods/json option,
+    // runtime.completedCalls().calls shape, and Promise.allSettled unwrapping guidance.
+    expect(size.fixed.characters).toBeLessThanOrEqual(6_560);
     expect(size.fixed.bytes).toBeGreaterThanOrEqual(size.fixed.characters);
     expect(
       measurePrompt({

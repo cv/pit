@@ -15,10 +15,26 @@ async function accepted(c: PitDependencies) {
 
   const reads = await c.workspace.batch([{ kind: "read", file: "a.ts" }], { failure: "settled" });
   const readKinds: "read"[] = reads.results.map((result) => result.kind);
+  const readFiles: string[] = reads.results.map((result) => result.file);
+  const firstReadContent: string | undefined = reads.results[0]?.ok
+    ? reads.results[0].value.content
+    : undefined;
+  const rangeReads = await c.workspace.batch([
+    { kind: "read", file: "a.ts", options: { ranges: [[1, 10]] } },
+  ]);
+  const firstRangeCount: number | undefined = rangeReads.results[0]?.ok
+    ? rangeReads.results[0].value.ranges.length
+    : undefined;
+  const mixedReads = await c.workspace.batch([
+    { kind: "read", file: "a.ts", options: { format: "raw" } },
+    { kind: "read", file: "b.ts", options: { ranges: [[1, 5]] } },
+  ]);
+  const mixedFiles: string[] = mixedReads.results.map((result) => result.file);
   const edits = await c.workspace.batch([
     { kind: "edit", file: "a.ts", changes: { revision: null, changes: [{ kind: "replaceFile", content: text }] } },
   ]);
   const editKinds: "edit"[] = edits.results.map((result) => result.kind);
+  const editFiles: string[] = edits.results.map((result) => result.file);
   const process = await c.git.status(["--short"]);
   const exitCode: number = process.code;
   await c.npm.test({ coverage: true });
@@ -45,7 +61,18 @@ async function accepted(c: PitDependencies) {
   const summarized: number = (
     await c.session.summarize({ from: "a1b2c3d4", to: "b2c3d4e5", summary: "Tried X." })
   ).summarizedEntries;
-  return { text, exitCode, status, readKinds, editKinds };
+  return {
+    text,
+    exitCode,
+    status,
+    readKinds,
+    readFiles,
+    firstReadContent,
+    firstRangeCount,
+    mixedFiles,
+    editKinds,
+    editFiles,
+  };
 }
 
 async function rejected(c: PitDependencies) {

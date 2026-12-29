@@ -78,6 +78,7 @@ const isBatchResult = shapeGuard(
             {
               kind: Type.Union([Type.Literal("read"), Type.Literal("edit")]),
               index: Type.Number(),
+              file: Type.Optional(Type.String()),
               ok: Type.Literal(true),
               value: Type.Unknown(),
             },
@@ -87,6 +88,7 @@ const isBatchResult = shapeGuard(
             {
               kind: Type.Literal("read"),
               index: Type.Number(),
+              file: Type.Optional(Type.String()),
               ok: Type.Literal(false),
               value: Type.Optional(Type.Undefined()),
               error: Type.String(),

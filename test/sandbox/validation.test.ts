@@ -223,4 +223,38 @@ describe("validateTypeScript", () => {
       validateTypeScript("async ({ runTests }) => runTests({ coverage: 'yes' })", functions),
     ).toThrow(/string.*boolean/);
   });
+
+  it.each<{ name: string; source: string; includes: string[]; excludes?: string[] }>([
+    {
+      name: "Promise.allSettled returned directly",
+      source: `async ({ workspace: { stat } }) => Promise.allSettled([stat("a.ts")])`,
+      includes: ["Promise.allSettled() results are not JSON"],
+      excludes: ["give the returned value concrete types"],
+    },
+    {
+      name: "generic non-JSON unknown return",
+      source: `async () => JSON.parse("{}") as unknown`,
+      includes: ["A program's result must be JSON"],
+      excludes: ["Promise.allSettled() results are not JSON"],
+    },
+    {
+      name: "gh options using fields instead of json",
+      source: `async ({ gh: { prList } }) => prList({ fields: ["number"] })`,
+      includes: ['GitHub JSON field selection uses "json", not "fields"'],
+    },
+    {
+      name: "workspace.list() treated as { entries }",
+      source: `async ({ workspace: { list } }) => (await list()).entries.map((entry) => entry.name)`,
+      includes: ["workspace.list() returns PitWorkspaceEntry[] directly (not { entries })"],
+    },
+  ])("appends an actionable hint for $name", ({ source, includes, excludes = [] }) => {
+    let message = "";
+    try {
+      validateTypeScript(source);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    for (const expected of includes) expect(message).toContain(expected);
+    for (const unexpected of excludes) expect(message).not.toContain(unexpected);
+  });
 });
