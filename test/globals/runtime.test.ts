@@ -83,7 +83,7 @@ describe("recovering a failed program's completed calls", () => {
       isError: true,
     });
     expect(enriched.content[0].text).toContain(
-      '[Recoverable: results of 1 call this program completed. Read them with runtime.completedCalls("failed-run") instead of repeating calls that consumed input.]',
+      '[Recoverable: results of 1 call this program completed. Read them with (await runtime.completedCalls("failed-run")).calls instead of repeating calls that consumed input.]',
     );
     expect(enriched.details.recoverable).toEqual({
       toolCallId: "failed-run",

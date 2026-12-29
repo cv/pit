@@ -38,7 +38,7 @@ export interface TypeScriptFailureDetails extends ExecutionProgressSnapshot {
 export function recoverableNotice({ toolCallId, calls, omitted }: RecoverableCalls): string {
   const kept = calls === 1 ? "1 call" : `${calls} calls`;
   const lost = omitted > 0 ? `; ${omitted} more were not kept` : "";
-  return `[Recoverable: results of ${kept} this program completed${lost}. Read them with runtime.completedCalls(${JSON.stringify(toolCallId)}) instead of repeating calls that consumed input.]`;
+  return `[Recoverable: results of ${kept} this program completed${lost}. Read them with (await runtime.completedCalls(${JSON.stringify(toolCallId)})).calls instead of repeating calls that consumed input.]`;
 }
 
 function errorName(error: unknown): string | undefined {

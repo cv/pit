@@ -98,29 +98,37 @@ async function batchReads(
   if (failure !== "fail-fast" && failure !== "settled") {
     throw new Error('options.failure must be "fail-fast" or "settled"');
   }
-  const tasks = operations.map(async ({ operation, index }) => ({
-    kind: "read" as const,
-    index,
-    ok: true as const,
-    value: await readWorkspace(
+  const tasks = operations.map(async ({ operation, index }) => {
+    const value = await readWorkspace(
       cwd,
       operation.options === undefined ? [operation.file] : [operation.file, operation.options],
       signal,
-    ),
-  }));
+    );
+    return {
+      kind: "read" as const,
+      index,
+      file: value.file,
+      ok: true as const,
+      value,
+    };
+  });
   if (failure === "fail-fast") {
     return { results: await Promise.all(tasks) };
   }
   return {
     results: await Promise.all(
       tasks.map((task, index) =>
-        task.catch((error) => ({
-          kind: "read" as const,
-          index,
-          ok: false as const,
-          /* v8 ignore next -- workspace namespace failures are normalized to Error instances. */
-          error: (error instanceof Error ? error.message : String(error)).slice(0, 4000),
-        })),
+        task.catch((error) => {
+          const rawFile = operations[index]?.operation.file;
+          return {
+            kind: "read" as const,
+            index,
+            file: typeof rawFile === "string" ? rawFile : "",
+            ok: false as const,
+            /* v8 ignore next -- workspace namespace failures are normalized to Error instances. */
+            error: (error instanceof Error ? error.message : String(error)).slice(0, 4000),
+          };
+        }),
       ),
     ),
   };
@@ -194,12 +202,14 @@ function batchEdits(
         results: prepared.map((target) => {
           // oxlint-disable-next-line typescript/no-non-null-assertion
           const next = target.edit.next!;
+          const file = workspaceResultPath(cwd, target.path);
           return {
             kind: "edit" as const,
             index: target.index,
+            file,
             ok: true as const,
             value: {
-              file: workspaceResultPath(cwd, target.path),
+              file,
               revision: target.edit.deleted ? null : fileRevision(next),
               applied: target.edit.applied,
               bytes: target.edit.deleted ? 0 : Buffer.byteLength(next),

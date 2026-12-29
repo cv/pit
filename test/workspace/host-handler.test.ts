@@ -465,9 +465,19 @@ describe("workspace batch", () => {
       batch.results.map((entry) => entry.value);
       return batch;
     }`);
-    expect(settled.results[0]).toMatchObject({ kind: "read", index: 0, ok: true });
+    expect(settled.results[0]).toMatchObject({
+      kind: "read",
+      index: 0,
+      file: "present.txt",
+      ok: true,
+    });
     expect(settled.results[0].value.content).toBe("present");
-    expect(settled.results[1]).toMatchObject({ kind: "read", index: 1, ok: false });
+    expect(settled.results[1]).toMatchObject({
+      kind: "read",
+      index: 1,
+      file: "missing.txt",
+      ok: false,
+    });
     expect(settled.results[1].error).toContain("ENOENT");
 
     await expect(
@@ -475,6 +485,36 @@ describe("workspace batch", () => {
         { kind: "read", file: "present.txt" }, { kind: "read", file: "missing.txt" },
       ])`),
     ).rejects.toThrow(/ENOENT/);
+  });
+
+  it("supports range reads in pure and mixed read batches", async () => {
+    await writeFile(join(cwd, "a.txt"), "one\ntwo\nthree\nfour", "utf8");
+    await writeFile(join(cwd, "b.txt"), "alpha\nbeta\ngamma", "utf8");
+    const result = await value(`async ({ workspace: { batch } }) => {
+      const rangesOnly = await batch([
+        { kind: "read", file: "a.txt", options: { ranges: [[1, 2], [4, 4]] } },
+        { kind: "read", file: "b.txt", options: { ranges: [[2, 3]] } },
+      ]);
+      const mixed = await batch([
+        { kind: "read", file: "a.txt", options: { format: "raw" } },
+        { kind: "read", file: "b.txt", options: { ranges: [[1, 1]] } },
+      ]);
+      return {
+        rangeFiles: rangesOnly.results.map((r) => r.file),
+        firstSpans: rangesOnly.results[0]!.ok ? rangesOnly.results[0]!.value.ranges.map((x) => [x.start, x.end]) : [],
+        secondSpans: rangesOnly.results[1]!.ok ? rangesOnly.results[1]!.value.ranges.map((x) => [x.start, x.end]) : [],
+        mixedKinds: mixed.results.map((r) => (r.ok && "ranges" in r.value ? "ranges" : "content")),
+      };
+    }`);
+    expect(result).toEqual({
+      rangeFiles: ["a.txt", "b.txt"],
+      firstSpans: [
+        [1, 2],
+        [4, 4],
+      ],
+      secondSpans: [[2, 3]],
+      mixedKinds: ["content", "ranges"],
+    });
   });
 
   it("commits all-edit batches transactionally", async () => {
@@ -503,18 +543,21 @@ describe("workspace batch", () => {
       {
         kind: "edit",
         index: 0,
+        file: "first.txt",
         ok: true,
         value: expect.objectContaining({ file: "first.txt", applied: 1, deleted: false }),
       },
       {
         kind: "edit",
         index: 1,
+        file: "created.txt",
         ok: true,
         value: expect.objectContaining({ file: "created.txt", applied: 1, deleted: false }),
       },
       {
         kind: "edit",
         index: 2,
+        file: "delete.txt",
         ok: true,
         value: expect.objectContaining({
           file: "delete.txt",

@@ -13,6 +13,12 @@ const SAVED_FUNCTION_HINT =
 // how to fix it.
 const JSON_RESULT_HINT =
   "A program's result must be JSON: give the returned value concrete types instead of `unknown` or `Record<string, unknown>`, or assert a value you know is JSON with `as PitJsonValue`.";
+const SETTLED_RESULT_HINT =
+  "Promise.allSettled() results are not JSON; map each item to { ok: true, value: item.value } or { ok: false, error: String(item.reason) } before returning.";
+const GH_FIELDS_HINT =
+  'GitHub JSON field selection uses "json", not "fields" (for example, { json: ["number", "title"] }).';
+const LIST_ENTRIES_HINT =
+  "workspace.list() returns PitWorkspaceEntry[] directly (not { entries }).";
 // A program that takes no input fails the params check with an arity error on a call the
 // submission never wrote, which does not say that params is the cause.
 const PARAMS_WITHOUT_INPUT =
@@ -117,22 +123,40 @@ export function validationError(
     onParams(diagnostic) ? paramsDiagnostic(diagnostic) : formatDiagnostic(diagnostic),
   );
   const omitted = unique.length - displayed.length;
-  const savedFunctionHint = diagnostics.some((diagnostic) => {
-    const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
-    return (
+  const flattened = diagnostics.map((diagnostic) => ({
+    diagnostic,
+    message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
+  }));
+  const savedFunctionHint = flattened.some(
+    ({ diagnostic, message }) =>
       (diagnostic.code === 2304 && message === "Cannot find name 'saved'.") ||
-      (diagnostic.code === 2339 && message.startsWith("Property 'saved' does not exist on type "))
-    );
-  })
+      (diagnostic.code === 2339 && message.startsWith("Property 'saved' does not exist on type ")),
+  )
     ? `\n${SAVED_FUNCTION_HINT}`
     : "";
-  const jsonResultHint = diagnostics.some((diagnostic) => {
-    const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
-    return (
-      /\bPit(?:Result|Program|SourceProgram)\b/.test(message) && message.includes("PitJsonValue")
+  const hasJsonResultError = flattened.some(
+    ({ message }) =>
+      /\bPit(?:Result|Program|SourceProgram)\b/.test(message) &&
+      (message.includes("PitJsonValue") ||
+        /is not assignable to type '(?:void \| )?PitResult'/.test(message)),
+  );
+  const hasSettledResultError =
+    hasJsonResultError &&
+    flattened.some(({ message }) =>
+      /\bPromise(?:Settled|Fulfilled|Rejected)Result\b/.test(message),
     );
-  })
-    ? `\n${JSON_RESULT_HINT}`
+  const jsonResultHint = hasJsonResultError
+    ? `\n${hasSettledResultError ? SETTLED_RESULT_HINT : JSON_RESULT_HINT}`
+    : "";
+  const ghFieldsHint = flattened.some(({ message }) =>
+    /'fields' does not exist in type 'PitGh/.test(message),
+  )
+    ? `\n${GH_FIELDS_HINT}`
+    : "";
+  const listEntriesHint = flattened.some(
+    ({ message }) => message.includes("ArrayIterator") && message.includes("PitWorkspaceEntry"),
+  )
+    ? `\n${LIST_ENTRIES_HINT}`
     : "";
   const injectionHints = [
     ...new Set(
@@ -147,6 +171,8 @@ export function validationError(
     (omitted > 0 ? `\n… ${omitted} more diagnostic${omitted === 1 ? "" : "s"} omitted` : "") +
     savedFunctionHint +
     jsonResultHint +
+    ghFieldsHint +
+    listEntriesHint +
     injectionHints
   );
 }

@@ -155,10 +155,16 @@ type PitBatchReadOperation = {
   options?: { format?: PitReadFormat; offset?: number; limit?: number };
 };
 
+type PitBatchRangeReadOperation = {
+  kind: "read";
+  file: string;
+  options: { ranges: [number, number][]; format?: "hashed" };
+};
+
 /** `changes` is the same `{ revision, changes: [...] }` object workspace.edit takes second. */
 type PitBatchEditOperation = { kind: "edit"; file: string; changes: PitEditChangeSpec };
 
-type PitBatchOperation = PitBatchReadOperation | PitBatchEditOperation;
+type PitBatchOperation = PitBatchReadOperation | PitBatchRangeReadOperation | PitBatchEditOperation;
 
 type PitSlashCommand = {
   name: string;

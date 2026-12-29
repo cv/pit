@@ -4,6 +4,21 @@ Notable changes to Pit are documented here. GitHub release notes remain the auth
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-29
+
+### Added
+
+- Included `file: string` on every `workspace.batch` read (`ok: true` and `ok: false`) and edit result item, and typed `ranges` read operations (`PitBatchRangeReadOperation`) in `workspace.batch` overloads so pure range batches, normal read batches, and mixed read batches all type-check without casting (`src/workspace/host-handler.ts`, `src/functions/globals/workspace.ts`, `src/functions/global-contract-preamble.d.ts`, `src/renderers/generic.ts`).
+- Added targeted TypeScript validation hints in `src/sandbox/validation-diagnostics.ts` for returning `Promise.allSettled()` results directly, using `fields` instead of `json` on `gh.*` options, and treating `workspace.list()` as `{ entries }` instead of an array.
+
+### Changed
+
+- Clarified Pit's cold-start tool documentation and recovery hints (`src/functions/global-documentation.ts`, `src/tool/metadata.ts`, `src/tool/failure-context.ts`): documented the `workspace.batch` result item shape, contrasted `workspace.list(path?) -> Array<{ name, type }>` against `workspace.glob`, listed flat `gh.*` method names with `{ json? }` and `{ stdout, stderr, code, truncated }` return shape, noted `Promise.allSettled` JSON unwrapping in the prompt guidelines, and updated recoverable-call notices to point directly to `(await runtime.completedCalls(id)).calls`.
+
+### Fixed
+
+- Broadened `JSON_RESULT_HINT` matching in `src/sandbox/validation-diagnostics.ts` so programs returning `unknown` directly (failing against `PitResult` rather than nested `PitJsonValue`) also receive the JSON-result guidance.
+
 ## [0.41.3] - 2026-12-17
 
 ### Fixed
